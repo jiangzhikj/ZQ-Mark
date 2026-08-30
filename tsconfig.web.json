@@ -9,13 +9,15 @@
     "esModuleInterop": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/renderer/src/*"]
+      "@/*": ["src/renderer/src/*"],
+      "@sync/*": ["vendor/sync/*"]
     },
     "types": ["electron-vite/node"]
   },
   "include": [
     "src/renderer/src/**/*",
     "src/renderer/src/**/*.vue",
-    "src/shared/**/*"
+    "src/shared/**/*",
+    "vendor/sync/**/*"
   ]
 }

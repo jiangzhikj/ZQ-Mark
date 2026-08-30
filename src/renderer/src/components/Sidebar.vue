@@ -27,6 +27,7 @@ const emit = defineEmits<{
   'rename-item': [id: string, oldName: string]
   'delete-item': [id: string]
   'move-item': [id: string, newParentId: string | null, index: number]
+  refresh: []
 }>()
 
 const { t } = useI18n()
@@ -116,6 +117,7 @@ function startResize(e: MouseEvent) {
         @rename-item="(id, name) => emit('rename-item', id, name)"
         @delete-item="emit('delete-item', $event)"
         @move-item="(id, pid, idx) => emit('move-item', id, pid, idx)"
+        @refresh="emit('refresh')"
       />
       <Outline
         v-if="activeTab === 'outline'"

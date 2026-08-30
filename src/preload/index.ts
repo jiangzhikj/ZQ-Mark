@@ -17,6 +17,17 @@ import type {
   WisemappingPluginManifest,
 } from '../shared/wisemapping-plugin'
 import type { MdAssetSettings } from '../shared/markdown-assets'
+import type {
+  AuthResult,
+  SyncArticlePayload,
+  SyncDetailProgress,
+  SyncHistoryItem,
+  SyncPlatformInfo,
+  SyncResult,
+} from '../shared/sync/types'
+
+/** Minimal preprocess config shape for IPC (mirrors vendor PreprocessConfig) */
+export type SyncPreprocessConfig = Record<string, unknown>
 
 export interface LocalFileResult {
   id: string
@@ -273,6 +284,24 @@ export interface ElectronAPI {
     }) => void,
   ) => () => void
 
+  /** Multi-platform article sync (desktop only) */
+  sync: {
+    listPlatforms: () => Promise<SyncPlatformInfo[]>
+    listPlatformsWithCachedAuth: () => Promise<SyncPlatformInfo[]>
+    checkAuth: (platformId: string, force?: boolean) => Promise<AuthResult>
+    checkAllAuth: (force?: boolean) => Promise<SyncPlatformInfo[]>
+    syncArticle: (payload: SyncArticlePayload) => Promise<SyncResult[]>
+    cancelSync: () => Promise<boolean>
+    openLogin: (platformId: string) => Promise<void>
+    openDraftUrl: (url: string) => Promise<void>
+    clearAuth: () => Promise<void>
+    getHistory: () => Promise<SyncHistoryItem[]>
+    clearHistory: () => Promise<void>
+    getPreprocessConfigs: (platformIds: string[]) => Promise<Record<string, SyncPreprocessConfig>>
+    readAssetAsDataUrl: (url: string) => Promise<string | null>
+    onSyncProgress: (callback: (progress: SyncDetailProgress) => void) => () => void
+  }
+
   // Platform & window controls
   getPlatform: () => Promise<string>
   windowMinimize: () => void
@@ -503,6 +532,37 @@ const api: ElectronAPI = {
     ) => callback(payload)
     ipcRenderer.on('wisemapping:standalone-commit', handler)
     return () => ipcRenderer.removeListener('wisemapping:standalone-commit', handler)
+  },
+
+  // Platform sync
+  sync: {
+    listPlatforms: () => ipcRenderer.invoke('sync:listPlatforms') as Promise<SyncPlatformInfo[]>,
+    listPlatformsWithCachedAuth: () =>
+      ipcRenderer.invoke('sync:listPlatformsWithCachedAuth') as Promise<SyncPlatformInfo[]>,
+    checkAuth: (platformId: string, force?: boolean) =>
+      ipcRenderer.invoke('sync:checkAuth', platformId, force) as Promise<AuthResult>,
+    checkAllAuth: (force?: boolean) =>
+      ipcRenderer.invoke('sync:checkAllAuth', force) as Promise<SyncPlatformInfo[]>,
+    syncArticle: (payload: SyncArticlePayload) =>
+      ipcRenderer.invoke('sync:syncArticle', payload) as Promise<SyncResult[]>,
+    cancelSync: () => ipcRenderer.invoke('sync:cancel') as Promise<boolean>,
+    openLogin: (platformId: string) => ipcRenderer.invoke('sync:openLogin', platformId) as Promise<void>,
+    openDraftUrl: (url: string) => ipcRenderer.invoke('sync:openDraftUrl', url) as Promise<void>,
+    clearAuth: () => ipcRenderer.invoke('sync:clearAuth') as Promise<void>,
+    getHistory: () => ipcRenderer.invoke('sync:getHistory') as Promise<SyncHistoryItem[]>,
+    clearHistory: () => ipcRenderer.invoke('sync:clearHistory') as Promise<void>,
+    getPreprocessConfigs: (platformIds: string[]) =>
+      ipcRenderer.invoke('sync:getPreprocessConfigs', platformIds) as Promise<
+        Record<string, SyncPreprocessConfig>
+      >,
+    readAssetAsDataUrl: (url: string) =>
+      ipcRenderer.invoke('sync:readAssetAsDataUrl', url) as Promise<string | null>,
+    onSyncProgress: (callback: (progress: SyncDetailProgress) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, progress: SyncDetailProgress) =>
+        callback(progress)
+      ipcRenderer.on('sync:progress', handler)
+      return () => ipcRenderer.removeListener('sync:progress', handler)
+    },
   },
 
   // Platform & window controls

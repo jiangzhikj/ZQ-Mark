@@ -114,6 +114,7 @@ export {
   Scissors,
   Search,
   Shapes,
+  Share2,
   Settings,
   Sigma,
   Smile,

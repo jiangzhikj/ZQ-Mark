@@ -6,12 +6,17 @@
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "outDir": "./out",
+    "baseUrl": ".",
+    "paths": {
+      "@sync/*": ["vendor/sync/*"]
+    },
     "types": ["electron-vite/node"]
   },
   "include": [
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
+    "vendor/sync/**/*",
     "electron.vite.config.ts",
     "vite.web.config.ts"
   ]

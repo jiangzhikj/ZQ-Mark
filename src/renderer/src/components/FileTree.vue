@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FilePlus, FolderPlus, LibraryBig } from '@/components/icons'
+import { FilePlus, FolderPlus, LibraryBig, RotateCw } from '@/components/icons'
 import FileTreeItem from './FileTreeItem.vue'
 import { ContextMenu } from './ui'
 import type { ContextMenuItem } from './ui'
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   'rename-item': [id: string, oldName: string]
   'delete-item': [id: string]
   'move-item': [id: string, newParentId: string | null, index: number]
+  refresh: []
 }>()
 
 const { t } = useI18n()
@@ -134,6 +135,14 @@ function findParentId(tree: LibraryNode[], childId: string, parentId: string | n
     <div class="file-tree-header">
       <span class="header-library-name" :title="treeName">{{ treeName }}</span>
       <div class="header-actions">
+        <button
+          v-if="mode === 'folder'"
+          class="header-btn"
+          :title="t('folder.refresh')"
+          @click.stop="emit('refresh')"
+        >
+          <RotateCw :size="15" />
+        </button>
         <button class="header-btn" :title="t('library.newFile')" @click.stop="emit('create-doc', null)">
           <FilePlus :size="15" />
         </button>

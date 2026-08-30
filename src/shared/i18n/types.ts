@@ -27,6 +27,7 @@ export interface MenuLocale {
     exportHTML: string
     exportWord: string
     exportImage: string
+    syncToPlatforms: string
     close: string
   }
   edit: {
@@ -148,12 +149,14 @@ export interface AppLocale {
   folder: {
     emptyFolder: string
     selectOrCreateFile: string
+    refresh: string
   }
   settings: {
     title: string
     general: string
     appearance: string
     about: string
+    sync: string
     language: string
     languageDesc: string
     languageSystem: string
@@ -350,6 +353,55 @@ export interface AppLocale {
     loadAll: string
     loading: string
     loadSuccess: string
+  }
+  sync: {
+    title: string
+    description: string
+    tipDraft: string
+    tipLogin: string
+    tipImages: string
+    desktopOnly: string
+    close: string
+    login: string
+    relogin: string
+    loggedIn: string
+    notLoggedIn: string
+    comingSoon: string
+    selectedCount: string
+    selectLoggedIn: string
+    deselectAll: string
+    refreshAuth: string
+    refreshing: string
+    checkingAuth: string
+    startSync: string
+    syncing: string
+    cancelSync: string
+    starting: string
+    uploadingImages: string
+    saving: string
+    completed: string
+    failed: string
+    cancelled: string
+    results: string
+    savedDraft: string
+    published: string
+    openDraft: string
+    errorDetail: string
+    syncSuccessAll: string
+    syncPartial: string
+    syncFailedAll: string
+    settingsTitle: string
+    clearAuth: string
+    clearAuthDone: string
+    clearHistory: string
+    clearHistoryDone: string
+    historyEmpty: string
+    historyTitle: string
+    attribution: string
+    retryFailed: string
+    editorNotReady: string
+    noPlatforms: string
+    noAuthPlatforms: string
   }
   'zq-editor': ZqEditorLocale
 }

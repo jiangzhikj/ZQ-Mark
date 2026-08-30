@@ -37,6 +37,9 @@ import { ASSET_PROTOCOL, localPathToAssetUrl, assetUrlToLocalPath } from './asse
 import { messages } from '../shared/i18n'
 import type { SupportedLocale } from '../shared/i18n'
 import { registerUpdaterIPC, checkForUpdate } from './updater'
+import { registerSyncIPC } from './sync/ipc'
+import { getSyncService } from './sync/sync-service'
+import { closeAllLoginWindows, closeAllDraftWindows } from './sync/login-window'
 import { reportInstallationTelemetry } from './telemetry'
 import {
   createWindow,
@@ -1544,6 +1547,8 @@ app.whenReady().then(async () => {
 
   loadRecentFiles()
   registerUpdaterIPC()
+  registerSyncIPC()
+  getSyncService().init()
   registerMenuIPC()
 
   appSettings = loadSettings()
@@ -1585,6 +1590,13 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   destroyTray()
+  closeAllLoginWindows()
+  closeAllDraftWindows()
+  try {
+    getSyncService().dispose()
+  } catch {
+    /* ignore */
+  }
   for (const state of getAllStates()) {
     state.forceQuit = true
   }

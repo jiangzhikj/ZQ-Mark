@@ -86,6 +86,7 @@ function buildFileMenu(m: MenuLocale): MenuItemConstructorOptions {
         { label: m.file.exportImage, click: () => sendAction('export:image') },
       ]
     },
+    { label: m.file.syncToPlatforms, accelerator: 'CmdOrCtrl+Shift+Y', click: () => sendAction('sync:open') },
     { type: 'separator' }
   ]
 

@@ -669,5 +669,26 @@ export function createWebElectronApi(): ElectronAPI {
     getWisemappingStandaloneInitial: async () => null,
     wisemappingStandaloneCommit: async () => ({ ok: false }),
     onWisemappingStandaloneCommit: () => () => {},
+
+    sync: {
+      listPlatforms: async () => [],
+      listPlatformsWithCachedAuth: async () => [],
+      checkAuth: async () => ({ isAuthenticated: false, error: 'Desktop only' }),
+      checkAllAuth: async () => [],
+      syncArticle: async () => {
+        throw new Error('Multi-platform sync is desktop-only')
+      },
+      cancelSync: async () => false,
+      openLogin: async () => {
+        throw new Error('Multi-platform sync is desktop-only')
+      },
+      openDraftUrl: async () => {},
+      clearAuth: async () => {},
+      getHistory: async () => [],
+      clearHistory: async () => {},
+      getPreprocessConfigs: async () => ({}),
+      readAssetAsDataUrl: async () => null,
+      onSyncProgress: () => () => {},
+    },
   }
 }

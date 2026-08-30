@@ -7,6 +7,7 @@ import {
   Palette,
   Puzzle,
   Settings,
+  Share2,
   X,
 } from '@/components/icons'
 import { ZqScrollbar } from '@/components/ui'
@@ -15,6 +16,7 @@ import SettingsEditorTab from './settings/SettingsEditorTab.vue'
 import SettingsGeneralTab from './settings/SettingsGeneralTab.vue'
 import SettingsPluginsTab from './settings/SettingsPluginsTab.vue'
 import SettingsAboutTab from './settings/SettingsAboutTab.vue'
+import SettingsSyncTab from './settings/SettingsSyncTab.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -59,7 +61,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const activeTab = ref<'general' | 'appearance' | 'editor' | 'plugins' | 'about'>(
+const activeTab = ref<'general' | 'appearance' | 'editor' | 'plugins' | 'sync' | 'about'>(
   'general',
 )
 
@@ -253,6 +255,15 @@ watch(() => props.visible, (v) => {
             <button
               type="button"
               class="nav-item"
+              :class="{ active: activeTab === 'sync' }"
+              @click="activeTab = 'sync'"
+            >
+              <Share2 :size="16" :stroke-width="1.3" />
+              {{ t('settings.sync') }}
+            </button>
+            <button
+              type="button"
+              class="nav-item"
               :class="{ active: activeTab === 'about' }"
               @click="activeTab = 'about'"
             >
@@ -314,6 +325,8 @@ watch(() => props.visible, (v) => {
                   @excalidraw-bundle-changed="onExcalidrawBundleChanged"
                   @wisemapping-bundle-changed="onWisemappingBundleChanged"
                 />
+
+                <SettingsSyncTab v-show="activeTab === 'sync'" />
 
                 <SettingsAboutTab
                   v-show="activeTab === 'about'"

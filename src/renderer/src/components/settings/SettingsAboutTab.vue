@@ -78,6 +78,10 @@ function onCheckUpdate() {
         {{ t('update.checkUpdate') }}
       </button>
     </div>
+
+    <div class="setting-group">
+      <p class="attribution">{{ t('sync.attribution') }}</p>
+    </div>
   </div>
 </template>
 
@@ -101,6 +105,13 @@ function onCheckUpdate() {
   background: var(--bg-hover);
   color: var(--text-tertiary);
   font-weight: 500;
+}
+
+.attribution {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  margin: 0;
 }
 
 .update-url-row {

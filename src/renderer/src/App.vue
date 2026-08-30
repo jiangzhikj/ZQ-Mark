@@ -29,6 +29,8 @@ import AboutDialog from '@/components/AboutDialog.vue'
 import UpdateDialog from '@/components/UpdateDialog.vue'
 import SaveFormatDialog from '@/components/SaveFormatDialog.vue'
 import ExportPdfDialog from '@/components/ExportPdfDialog.vue'
+import SyncPanel from '@/components/sync/SyncPanel.vue'
+import { useSync } from '@/composables/useSync'
 import WebAppMenu from '@/components/WebAppMenu.vue'
 import { ZqEditor } from '@/components/zq-editor'
 import { replaceEditorContent } from '@/components/zq-editor/utils/replace-editor-content'
@@ -89,7 +91,15 @@ const {
   getMarkdownForSourceView,
   applyMarkdownFromSource,
   registerSourceMarkdownProvider,
+  setSourceModeActive,
 } = useEditor()
+
+const {
+  panelVisible: syncPanelVisible,
+  bindEditor: bindSyncEditor,
+  openSyncPanel,
+  toggleSyncPanel,
+} = useSync()
 
 const {
   tree,
@@ -622,6 +632,25 @@ function onEditorReady(editor: any) {
       replaceEditorContent(editor, json, { emitUpdate: false, resetHistory })
     }
   })
+  bindSyncEditor({
+    getHTML: () => editor.getHTML?.() || '',
+    getMarkdown: () => editor.storage?.markdown?.getMarkdown() || '',
+    getFileName: () => fileName.value || 'untitled',
+    getDocPath: () => editorUploadOptions.value.getDocPath(),
+    ensureReady: async () => {
+      if (!sourceMode.value) return
+      const md = sourceContent.value
+      sourceMode.value = false
+      setSourceModeActive(false)
+      await nextTick()
+      suppressSourceSync = true
+      try {
+        await applyMarkdownFromSource(md)
+      } finally {
+        suppressSourceSync = false
+      }
+    },
+  })
 
   editorReadyEpoch.value++
   resolveEditorReadyWaiters()
@@ -848,6 +877,12 @@ function onToggleFolder(id: string) {
     return
   }
   toggleFolder(id)
+}
+
+async function onRefreshFileTree() {
+  if (!isFolderMode.value) return
+  await refreshFolderTree()
+  await refreshFolderName()
 }
 
 async function enterFolderWorkspace(rootPath: string) {
@@ -1208,6 +1243,8 @@ onMounted(async () => {
       toggleSourceMode()
     } else if (action === 'app:preferences') {
       openSettings()
+    } else if (action === 'sync:open') {
+      void openSyncPanel()
     } else if (action === 'help:checkUpdate') {
       triggerCheckUpdate()
     } else if (action === 'help:about') {
@@ -1310,6 +1347,7 @@ onUnmounted(() => {
       @rename-item="onRenameItem"
       @delete-item="onDeleteItem"
       @move-item="onMoveItem"
+      @refresh="onRefreshFileTree"
     />
     <div class="app-right">
       <template v-if="showWelcome">
@@ -1318,7 +1356,9 @@ onUnmounted(() => {
           hide-default-title
           :is-modified="false"
           :sidebar-visible="false"
+          :sync-panel-visible="syncPanelVisible"
           @toggle-sidebar="toggleSidebar"
+          @toggle-sync="toggleSyncPanel"
         />
         <WelcomeScreen
           @open-file="onWelcomeOpenFile"
@@ -1332,7 +1372,9 @@ onUnmounted(() => {
           :file-name="displayFileName"
           :is-modified="isModified"
           :sidebar-visible="sidebarVisible"
+          :sync-panel-visible="syncPanelVisible"
           @toggle-sidebar="toggleSidebar"
+          @toggle-sync="toggleSyncPanel"
         />
         <div v-if="showWorkspaceEmptyState" class="library-empty-state">
           <div class="library-empty-icon">
@@ -1392,6 +1434,7 @@ onUnmounted(() => {
         </template>
       </template>
     </div>
+    <SyncPanel :visible="syncPanelVisible && !showWelcome" />
     <Settings
       :visible="settingsVisible"
       :current-locale="localeMode"

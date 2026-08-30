@@ -12,9 +12,10 @@ export default defineConfig({
     emptyOutDir: true
   },
   resolve: {
-    alias: {
-      '@': resolve(process.cwd(), 'src/renderer/src')
-    }
+    alias: [
+      { find: '@sync', replacement: resolve(process.cwd(), 'vendor/sync') },
+      { find: '@', replacement: resolve(process.cwd(), 'src/renderer/src') },
+    ]
   },
   plugins: [tailwindcss(), vue()]
 })

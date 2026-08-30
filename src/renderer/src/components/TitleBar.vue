@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Menu, Minus, Square, SquareStack, X } from '@/components/icons'
+import { Menu, Minus, Square, SquareStack, X, Share2 } from '@/components/icons'
 
 const props = withDefaults(
   defineProps<{
     fileName: string
     isModified: boolean
     sidebarVisible: boolean
+    syncPanelVisible?: boolean
     /** 为 true 且 fileName 为空时，中间不显示「未命名」（如欢迎页） */
     hideDefaultTitle?: boolean
   }>(),
-  { hideDefaultTitle: false }
+  { hideDefaultTitle: false, syncPanelVisible: false }
 )
 
 const emit = defineEmits<{
   toggleSidebar: []
+  toggleSync: []
 }>()
 
 const { t } = useI18n()
@@ -75,8 +77,17 @@ function onClose() {
 
 <template>
   <header class="titlebar" :class="{ 'titlebar--win': !isMac }">
-    <!-- Win/Linux/Web: hamburger menu on left -->
+    <!-- Win/Linux/Web: sync + hamburger menu on left -->
     <div v-if="!isMac" class="titlebar-left">
+      <button
+        class="icon-btn"
+        type="button"
+        :class="{ active: syncPanelVisible }"
+        :title="t('sync.title')"
+        @click="emit('toggleSync')"
+      >
+        <Share2 :size="16" :stroke-width="1.4" />
+      </button>
       <button
         ref="menuBtnRef"
         class="menu-btn"
@@ -111,6 +122,15 @@ function onClose() {
 
     <!-- macOS: hamburger menu on right -->
     <div v-else-if="isMac" class="titlebar-right">
+      <button
+        class="icon-btn"
+        type="button"
+        :class="{ active: syncPanelVisible }"
+        :title="t('sync.title')"
+        @click="emit('toggleSync')"
+      >
+        <Share2 :size="16" :stroke-width="1.4" />
+      </button>
       <button
         ref="menuBtnRef"
         class="menu-btn"
@@ -186,7 +206,8 @@ function onClose() {
   z-index: 1;
 }
 
-/* ─── Hamburger menu button (Win/Linux) ─── */
+/* ─── Icon buttons (sync, etc.) ─── */
+.icon-btn,
 .menu-btn {
   -webkit-app-region: no-drag;
   display: flex;
@@ -202,9 +223,15 @@ function onClose() {
   transition: background 0.12s, color 0.12s;
 }
 
+.icon-btn:hover,
 .menu-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.icon-btn.active {
+  background: var(--bg-hover);
+  color: var(--accent-color);
 }
 
 /* ─── Window control buttons (Win/Linux) ─── */

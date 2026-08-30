@@ -186,9 +186,11 @@ export function isRemoteAssetUrl(url: string): boolean {
 export function isRelativeAssetPath(url: string): boolean {
   const t = url.trim()
   if (!t || isRemoteAssetUrl(t)) return false
-  if (t.startsWith('local-asset:') || t.startsWith('file://')) return false
-  if (t.startsWith('/') && !t.startsWith('//')) return false
+  if (t.startsWith('//')) return false // protocol-relative
+  if (t.startsWith('local-asset:') || t.startsWith('file://') || t.startsWith('file:')) return false
+  if (t.startsWith('/')) return false
   if (/^[A-Za-z]:[\\/]/.test(t)) return false
+  if (t.startsWith('mailto:') || t.startsWith('#') || t.startsWith('javascript:')) return false
   return true
 }
 
