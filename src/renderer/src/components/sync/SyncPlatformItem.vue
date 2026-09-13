@@ -15,6 +15,8 @@ const props = defineProps<{
   progress?: SyncDetailProgress
   result?: SyncResult
   disabled?: boolean
+  /** Grid layout in sync window */
+  grid?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -125,6 +127,7 @@ onBeforeUnmount(() => {
       authenticated: platform.isAuthenticated,
       disabled: disabled || platform.comingSoon,
       'detail-open': detailOpen,
+      'sync-platform-item--grid': grid,
     }"
     @click="onItemClick"
   >
@@ -224,6 +227,13 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
+}
+
+.sync-platform-item--grid {
+  margin-bottom: 0;
+  height: 100%;
+  border-color: var(--border-color);
+  background: var(--bg-sidebar, var(--bg-primary));
 }
 
 .sync-platform-item:last-child {

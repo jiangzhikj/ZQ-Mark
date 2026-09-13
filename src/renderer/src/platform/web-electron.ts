@@ -679,13 +679,19 @@ export function createWebElectronApi(): ElectronAPI {
         throw new Error('Multi-platform sync is desktop-only')
       },
       cancelSync: async () => false,
+      openWindow: async () => false,
+      requestEditorPayload: async () => null,
+      replyEditorPayload: async () => {},
+      onCollectEditorPayload: () => () => {},
+      isParentAlive: async () => false,
+      isSyncing: async () => false,
       openLogin: async () => {
         throw new Error('Multi-platform sync is desktop-only')
       },
       openDraftUrl: async () => {},
       clearAuth: async () => {},
       getHistory: async () => [],
-      clearHistory: async () => {},
+      clearHistory: async () => [],
       getPreprocessConfigs: async () => ({}),
       readAssetAsDataUrl: async () => null,
       onSyncProgress: () => () => {},

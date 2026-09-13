@@ -29,7 +29,7 @@ import AboutDialog from '@/components/AboutDialog.vue'
 import UpdateDialog from '@/components/UpdateDialog.vue'
 import SaveFormatDialog from '@/components/SaveFormatDialog.vue'
 import ExportPdfDialog from '@/components/ExportPdfDialog.vue'
-import SyncPanel from '@/components/sync/SyncPanel.vue'
+import SyncWindowView from '@/components/sync/SyncWindowView.vue'
 import { useSync } from '@/composables/useSync'
 import WebAppMenu from '@/components/WebAppMenu.vue'
 import { ZqEditor } from '@/components/zq-editor'
@@ -94,12 +94,7 @@ const {
   setSourceModeActive,
 } = useEditor()
 
-const {
-  panelVisible: syncPanelVisible,
-  bindEditor: bindSyncEditor,
-  openSyncPanel,
-  toggleSyncPanel,
-} = useSync()
+const { bindEditor: bindSyncEditor, openSyncPanel } = useSync()
 
 const {
   tree,
@@ -188,8 +183,15 @@ const drawioStandaloneMode = urlSearchParams.get('drawioStandalone') === '1'
 const excalidrawStandaloneMode = urlSearchParams.get('excalidrawStandalone') === '1'
 /** 独立 WiseMapping 子窗口（仅 Electron） */
 const wisemappingStandaloneMode = urlSearchParams.get('wisemappingStandalone') === '1'
+/** 独立同步窗口（仅 Electron） */
+const syncStandaloneMode = urlSearchParams.get('syncStandalone') === '1'
 /** 主进程在创建独立窗口时附带 appLocale，与主窗口语言一致（先于首帧渲染） */
-if (drawioStandaloneMode || excalidrawStandaloneMode || wisemappingStandaloneMode) {
+if (
+  drawioStandaloneMode ||
+  excalidrawStandaloneMode ||
+  wisemappingStandaloneMode ||
+  syncStandaloneMode
+) {
   const al = urlSearchParams.get('appLocale')
   if (al === 'zh-CN' || al === 'zh-TW' || al === 'en') {
     locale.value = al
@@ -637,6 +639,7 @@ function onEditorReady(editor: any) {
     getMarkdown: () => editor.storage?.markdown?.getMarkdown() || '',
     getFileName: () => fileName.value || 'untitled',
     getDocPath: () => editorUploadOptions.value.getDocPath(),
+    isAvailable: () => !showWelcome.value && !showWorkspaceEmptyState.value,
     ensureReady: async () => {
       if (!sourceMode.value) return
       const md = sourceContent.value
@@ -1092,7 +1095,10 @@ onMounted(async () => {
   appPlatform.value = platform
 
   if (
-    (drawioStandaloneMode || excalidrawStandaloneMode || wisemappingStandaloneMode) &&
+    (drawioStandaloneMode ||
+      excalidrawStandaloneMode ||
+      wisemappingStandaloneMode ||
+      syncStandaloneMode) &&
     platform !== 'web'
   ) {
     const settings = await window.electron.getSettings()
@@ -1325,7 +1331,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <WisemappingStandaloneView v-if="wisemappingStandaloneMode" />
+  <SyncWindowView v-if="syncStandaloneMode" />
+  <WisemappingStandaloneView v-else-if="wisemappingStandaloneMode" />
   <ExcalidrawStandaloneView v-else-if="excalidrawStandaloneMode" />
   <DrawioStandaloneView v-else-if="drawioStandaloneMode" />
   <div v-else class="app-shell">
@@ -1356,9 +1363,8 @@ onUnmounted(() => {
           hide-default-title
           :is-modified="false"
           :sidebar-visible="false"
-          :sync-panel-visible="syncPanelVisible"
           @toggle-sidebar="toggleSidebar"
-          @toggle-sync="toggleSyncPanel"
+          @open-sync="openSyncPanel"
         />
         <WelcomeScreen
           @open-file="onWelcomeOpenFile"
@@ -1372,9 +1378,8 @@ onUnmounted(() => {
           :file-name="displayFileName"
           :is-modified="isModified"
           :sidebar-visible="sidebarVisible"
-          :sync-panel-visible="syncPanelVisible"
           @toggle-sidebar="toggleSidebar"
-          @toggle-sync="toggleSyncPanel"
+          @open-sync="openSyncPanel"
         />
         <div v-if="showWorkspaceEmptyState" class="library-empty-state">
           <div class="library-empty-icon">
@@ -1434,7 +1439,6 @@ onUnmounted(() => {
         </template>
       </template>
     </div>
-    <SyncPanel :visible="syncPanelVisible && !showWelcome" />
     <Settings
       :visible="settingsVisible"
       :current-locale="localeMode"

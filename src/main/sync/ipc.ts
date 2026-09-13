@@ -1,7 +1,14 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { readFile } from 'fs/promises'
-import { getSyncService, cancelSync } from './sync-service'
+import { getSyncService, cancelSync, isSyncing } from './sync-service'
 import { getPlatformPreprocessConfigs } from './adapter-registry'
+import {
+  openSyncWindow,
+  requestEditorPayloadFromParent,
+  isParentWindowAlive,
+  getSyncStandaloneSession,
+  getSyncWindowForParent,
+} from './sync-window'
 import { assetUrlToLocalPath, ASSET_PROTOCOL } from '../asset-protocol'
 import type { SyncArticlePayload } from '../../shared/sync/types'
 
@@ -30,15 +37,50 @@ export function registerSyncIPC(): void {
 
   ipcMain.handle('sync:syncArticle', async (event, payload: SyncArticlePayload) => {
     const win = getSenderWindow(event)
+    const parentId = win ? getSyncStandaloneSession(win.id)?.parentId : undefined
+
     return service.syncArticle(payload, (progress) => {
-      if (win && !win.isDestroyed()) {
-        win.webContents.send('sync:progress', progress)
+      const notified = new Set<number>()
+      const sendProgress = (target: BrowserWindow | null | undefined) => {
+        if (!target || target.isDestroyed() || notified.has(target.id)) return
+        notified.add(target.id)
+        target.webContents.send('sync:progress', progress)
+      }
+
+      sendProgress(win)
+      // Reopened sync windows share the same parent — fan out progress to the active one
+      if (parentId != null) {
+        sendProgress(getSyncWindowForParent(parentId))
       }
     })
   })
 
   ipcMain.handle('sync:cancel', () => {
     return cancelSync()
+  })
+
+  ipcMain.handle('sync:openWindow', (event) => {
+    const parent = getSenderWindow(event)
+    if (!parent) return false
+    openSyncWindow(parent)
+    return true
+  })
+
+  ipcMain.handle('sync:requestEditorPayload', async (event, parentId: number) => {
+    const sender = getSenderWindow(event)
+    const session = sender ? getSyncStandaloneSession(sender.id) : undefined
+    if (!session || session.parentId !== parentId) {
+      return null
+    }
+    return requestEditorPayloadFromParent(parentId)
+  })
+
+  ipcMain.handle('sync:isParentAlive', (_event, parentId: number) => {
+    return isParentWindowAlive(parentId)
+  })
+
+  ipcMain.handle('sync:isSyncing', () => {
+    return isSyncing()
   })
 
   ipcMain.handle('sync:openLogin', async (event, platformId: string) => {

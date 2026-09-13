@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { prepareSyncArticle } from '@/lib/sync/prepare-sync-article'
+import type { SyncEditorPayload } from '../../../shared/sync/editor-payload'
 import type {
   AuthResult,
   SyncArticlePayload,
@@ -9,7 +10,10 @@ import type {
   SyncResult,
 } from '../../../shared/sync/types'
 
-const panelVisible = ref(false)
+const urlSearchParams = new URLSearchParams(window.location.search)
+const isSyncStandaloneWindow = urlSearchParams.get('syncStandalone') === '1'
+const syncParentWindowId = Number(urlSearchParams.get('parentWindowId')) || 0
+
 const platforms = ref<SyncPlatformInfo[]>([])
 const selectedIds = ref<string[]>([])
 const syncing = ref(false)
@@ -22,15 +26,40 @@ const tags = ref<string[]>([])
 const coverOverride = ref<string | undefined>()
 
 let unsubProgress: (() => void) | null = null
+let unsubCollectPayload: (() => void) | null = null
 let getEditorHtml: (() => string) | null = null
 let getFileName: (() => string) | null = null
 let getDocPath: (() => string | null) | null = null
 let ensureEditorReady: (() => Promise<void>) | null = null
+let isEditorAvailable: (() => boolean) | null = null
 let prepAbortController: AbortController | null = null
 let historyLoadSeq = 0
 let refreshSeq = 0
+let syncingWatcherTimer: ReturnType<typeof setInterval> | null = null
 
 const isDesktopSyncAvailable = ref(false)
+
+async function refreshSyncingFromMain() {
+  if (!window.electron?.sync?.isSyncing) return
+  syncing.value = await window.electron.sync.isSyncing()
+  if (!syncing.value) {
+    stopSyncingWatcher()
+  }
+}
+
+function startSyncingWatcher() {
+  if (syncingWatcherTimer) return
+  syncingWatcherTimer = setInterval(() => {
+    void refreshSyncingFromMain()
+  }, 1000)
+}
+
+function stopSyncingWatcher() {
+  if (syncingWatcherTimer) {
+    clearInterval(syncingWatcherTimer)
+    syncingWatcherTimer = null
+  }
+}
 
 async function detectDesktopSync() {
   try {
@@ -52,46 +81,80 @@ export function useSync() {
     getDocPath?: () => string | null
     /** Flush source mode / pending edits before reading HTML */
     ensureReady?: () => Promise<void>
+    /** Whether the editor is currently mounted and readable */
+    isAvailable?: () => boolean
   }) {
     getEditorHtml = api.getHTML
     getFileName = api.getFileName
     getDocPath = api.getDocPath || null
     ensureEditorReady = api.ensureReady || null
+    isEditorAvailable = api.isAvailable || null
+  }
+
+  function ensureCollectPayloadListener() {
+    if (isSyncStandaloneWindow || unsubCollectPayload || !window.electron?.sync?.onCollectEditorPayload) {
+      return
+    }
+    unsubCollectPayload = window.electron.sync.onCollectEditorPayload(async (replyChannel) => {
+      const reply = (payload: SyncEditorPayload | null) => {
+        window.electron?.sync?.replyEditorPayload(replyChannel, payload)
+      }
+      try {
+        if (isEditorAvailable && !isEditorAvailable()) {
+          reply(null)
+          return
+        }
+        if (!getEditorHtml) {
+          reply(null)
+          return
+        }
+        await ensureEditorReady?.()
+        const html = getEditorHtml() || ''
+        if (!html.trim()) {
+          reply(null)
+          return
+        }
+        reply({
+          html,
+          fileName: getFileName?.() || 'untitled',
+          docPath: getDocPath?.() ?? null,
+        })
+      } catch {
+        reply(null)
+      }
+    })
+  }
+
+  async function initSyncWindow() {
+    await detectDesktopSync()
+    if (!isDesktopSyncAvailable.value) return
+    ensureProgressListener()
+    if (window.electron?.sync?.isSyncing) {
+      syncing.value = await window.electron.sync.isSyncing()
+      if (syncing.value) {
+        startSyncingWatcher()
+      }
+    }
+    if (!syncing.value) {
+      progressMap.value = {}
+      lastResults.value = []
+    }
+    await refreshPlatforms(true)
+    void loadHistory()
   }
 
   async function openSyncPanel() {
     await detectDesktopSync()
-    panelVisible.value = true
-    // Mid-sync reopen: keep live progress; only refresh platforms lightly
-    if (syncing.value) {
-      ensureProgressListener()
+    if (!isDesktopSyncAvailable.value) return
+    if (isSyncStandaloneWindow) {
+      await initSyncWindow()
       return
     }
-    progressMap.value = {}
-    lastResults.value = []
-    if (isDesktopSyncAvailable.value) {
-      void refreshPlatforms(true)
-      void loadHistory()
-      ensureProgressListener()
-    }
-  }
-
-  function closeSyncPanel() {
-    panelVisible.value = false
-  }
-
-  function toggleSyncPanel() {
-    if (panelVisible.value) {
-      closeSyncPanel()
-    } else {
-      void openSyncPanel()
-    }
+    await window.electron?.sync?.openWindow?.()
   }
 
   /** @deprecated use openSyncPanel */
   const openSyncDialog = openSyncPanel
-  /** @deprecated use closeSyncPanel */
-  const closeSyncDialog = closeSyncPanel
 
   function restoreSelectedIds() {
     selectedIds.value = selectedIds.value.filter((id) =>
@@ -207,7 +270,6 @@ export function useSync() {
     if (unsubProgress || !window.electron?.sync) return
     unsubProgress = window.electron.sync.onSyncProgress((progress) => {
       progressMap.value = { ...progressMap.value, [progress.platform]: progress }
-      // Show each platform's result as soon as it finishes (don't wait for all)
       if (progress.result) {
         const next = lastResults.value.filter((r) => r.platform !== progress.platform)
         next.push(progress.result)
@@ -216,10 +278,41 @@ export function useSync() {
     })
   }
 
-  async function runSync(platformIdsOverride?: string[]): Promise<SyncResult[]> {
-    if (!window.electron?.sync || !getEditorHtml) {
+  async function resolveEditorPayload(): Promise<SyncEditorPayload> {
+    if (isSyncStandaloneWindow) {
+      if (!syncParentWindowId || !window.electron?.sync?.requestEditorPayload) {
+        throw new Error('EDITOR_NOT_READY')
+      }
+      const alive = await window.electron.sync.isParentAlive?.(syncParentWindowId)
+      if (alive === false) {
+        throw new Error('PARENT_CLOSED')
+      }
+      const payload = await window.electron.sync.requestEditorPayload(syncParentWindowId)
+      if (!payload?.html?.trim()) {
+        throw new Error('EDITOR_NOT_READY')
+      }
+      return payload
+    }
+
+    if (isEditorAvailable && !isEditorAvailable()) {
       throw new Error('EDITOR_NOT_READY')
     }
+    if (!getEditorHtml) {
+      throw new Error('EDITOR_NOT_READY')
+    }
+    await ensureEditorReady?.()
+    return {
+      html: getEditorHtml(),
+      fileName: getFileName?.() || 'untitled',
+      docPath: getDocPath?.() ?? null,
+    }
+  }
+
+  async function runSync(platformIdsOverride?: string[]): Promise<SyncResult[]> {
+    if (!window.electron?.sync) {
+      throw new Error('EDITOR_NOT_READY')
+    }
+
     const sourceIds = platformIdsOverride ?? selectedIds.value
     const runnable = sourceIds.filter((id) => {
       const p = platforms.value.find((x) => x.id === id)
@@ -234,6 +327,7 @@ export function useSync() {
     }
 
     syncing.value = true
+    startSyncingWatcher()
     progressMap.value = {}
     lastResults.value = []
     prepAbortController = new AbortController()
@@ -241,16 +335,13 @@ export function useSync() {
     ensureProgressListener()
 
     try {
-      await ensureEditorReady?.()
+      const editorPayload = await resolveEditorPayload()
       if (prepSignal.aborted) throw new DOMException('Aborted', 'AbortError')
 
-      const html = getEditorHtml()
-      const fileName = getFileName?.() || 'untitled'
-
       const payload: SyncArticlePayload = await prepareSyncArticle({
-        html,
-        fileName,
-        docPath: getDocPath?.() ?? null,
+        html: editorPayload.html,
+        fileName: editorPayload.fileName,
+        docPath: editorPayload.docPath ?? null,
         platformIds: runnable,
         cover: coverOverride.value,
         tags: tags.value.length ? tags.value : undefined,
@@ -273,6 +364,7 @@ export function useSync() {
     } finally {
       prepAbortController = null
       syncing.value = false
+      stopSyncingWatcher()
     }
   }
 
@@ -280,8 +372,11 @@ export function useSync() {
     if (prepAbortController) {
       prepAbortController.abort()
     }
-    if (!window.electron?.sync) return false
-    return window.electron.sync.cancelSync()
+    if (window.electron?.sync) {
+      await window.electron.sync.cancelSync()
+    }
+    await refreshSyncingFromMain()
+    return !syncing.value
   }
 
   async function loadHistory() {
@@ -317,13 +412,12 @@ export function useSync() {
       .filter((r) => !r.success && r.error !== 'Cancelled')
       .map((r) => r.platform)
     if (failed.length === 0) return []
-    // One-shot retry — do not overwrite persisted platform selection
     return runSync(failed)
   }
 
+  ensureCollectPayloadListener()
+
   return {
-    panelVisible,
-    dialogVisible: panelVisible,
     platforms,
     selectedIds,
     syncing,
@@ -335,12 +429,11 @@ export function useSync() {
     tags,
     coverOverride,
     isDesktopSyncAvailable,
+    isSyncStandaloneWindow,
     bindEditor,
     openSyncPanel,
-    closeSyncPanel,
-    toggleSyncPanel,
     openSyncDialog,
-    closeSyncDialog,
+    initSyncWindow,
     refreshPlatforms,
     togglePlatform,
     selectAllAuthenticated,

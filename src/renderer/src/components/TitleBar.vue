@@ -8,16 +8,15 @@ const props = withDefaults(
     fileName: string
     isModified: boolean
     sidebarVisible: boolean
-    syncPanelVisible?: boolean
     /** 为 true 且 fileName 为空时，中间不显示「未命名」（如欢迎页） */
     hideDefaultTitle?: boolean
   }>(),
-  { hideDefaultTitle: false, syncPanelVisible: false }
+  { hideDefaultTitle: false }
 )
 
 const emit = defineEmits<{
   toggleSidebar: []
-  toggleSync: []
+  openSync: []
 }>()
 
 const { t } = useI18n()
@@ -80,11 +79,11 @@ function onClose() {
     <!-- Win/Linux/Web: sync + hamburger menu on left -->
     <div v-if="!isMac" class="titlebar-left">
       <button
+        v-if="!isWeb"
         class="icon-btn"
         type="button"
-        :class="{ active: syncPanelVisible }"
         :title="t('sync.title')"
-        @click="emit('toggleSync')"
+        @click="emit('openSync')"
       >
         <Share2 :size="16" :stroke-width="1.4" />
       </button>
@@ -123,11 +122,11 @@ function onClose() {
     <!-- macOS: hamburger menu on right -->
     <div v-else-if="isMac" class="titlebar-right">
       <button
+        v-if="!isWeb"
         class="icon-btn"
         type="button"
-        :class="{ active: syncPanelVisible }"
         :title="t('sync.title')"
-        @click="emit('toggleSync')"
+        @click="emit('openSync')"
       >
         <Share2 :size="16" :stroke-width="1.4" />
       </button>

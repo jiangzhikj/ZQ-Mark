@@ -17,6 +17,7 @@ import type {
   WisemappingPluginManifest,
 } from '../shared/wisemapping-plugin'
 import type { MdAssetSettings } from '../shared/markdown-assets'
+import type { SyncEditorPayload } from '../shared/sync/editor-payload'
 import type {
   AuthResult,
   SyncArticlePayload,
@@ -292,6 +293,12 @@ export interface ElectronAPI {
     checkAllAuth: (force?: boolean) => Promise<SyncPlatformInfo[]>
     syncArticle: (payload: SyncArticlePayload) => Promise<SyncResult[]>
     cancelSync: () => Promise<boolean>
+    openWindow: () => Promise<boolean>
+    requestEditorPayload: (parentWindowId: number) => Promise<SyncEditorPayload | null>
+    replyEditorPayload: (replyChannel: string, payload: SyncEditorPayload | null) => void
+    onCollectEditorPayload: (callback: (replyChannel: string) => void) => () => void
+    isParentAlive: (parentWindowId: number) => Promise<boolean>
+    isSyncing: () => Promise<boolean>
     openLogin: (platformId: string) => Promise<void>
     openDraftUrl: (url: string) => Promise<void>
     clearAuth: () => Promise<void>
@@ -546,6 +553,23 @@ const api: ElectronAPI = {
     syncArticle: (payload: SyncArticlePayload) =>
       ipcRenderer.invoke('sync:syncArticle', payload) as Promise<SyncResult[]>,
     cancelSync: () => ipcRenderer.invoke('sync:cancel') as Promise<boolean>,
+    openWindow: () => ipcRenderer.invoke('sync:openWindow') as Promise<boolean>,
+    requestEditorPayload: (parentWindowId: number) =>
+      ipcRenderer.invoke('sync:requestEditorPayload', parentWindowId) as Promise<
+        SyncEditorPayload | null
+      >,
+    replyEditorPayload: (replyChannel: string, payload: SyncEditorPayload | null) => {
+      ipcRenderer.send(replyChannel, payload)
+    },
+    onCollectEditorPayload: (callback: (replyChannel: string) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, replyChannel: string) =>
+        callback(replyChannel)
+      ipcRenderer.on('sync:collect-editor-payload', handler)
+      return () => ipcRenderer.removeListener('sync:collect-editor-payload', handler)
+    },
+    isParentAlive: (parentWindowId: number) =>
+      ipcRenderer.invoke('sync:isParentAlive', parentWindowId) as Promise<boolean>,
+    isSyncing: () => ipcRenderer.invoke('sync:isSyncing') as Promise<boolean>,
     openLogin: (platformId: string) => ipcRenderer.invoke('sync:openLogin', platformId) as Promise<void>,
     openDraftUrl: (url: string) => ipcRenderer.invoke('sync:openDraftUrl', url) as Promise<void>,
     clearAuth: () => ipcRenderer.invoke('sync:clearAuth') as Promise<void>,
