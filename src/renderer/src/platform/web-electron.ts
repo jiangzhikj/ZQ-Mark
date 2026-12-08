@@ -27,6 +27,7 @@ import {
   type WebLibraryRuntime,
   type WebLibrarySerialized
 } from './web-zql'
+import { webAiApi } from './web-ai'
 
 export type { WebLibrarySerialized }
 
@@ -59,6 +60,24 @@ const defaultSettings = (): AppSettings => ({
   mdAssetFolder: 'assets',
   mdAssetCustomFolder: '',
   mdAssetFileName: 'original',
+  aiEnabled: false,
+  aiProviders: [],
+  aiProvider: 'openai-compat',
+  aiProviderPreset: 'openai',
+  aiBaseUrl: 'https://api.openai.com/v1',
+  aiModel: '',
+  aiManagedModels: [],
+  aiDefaultModelId: '',
+  aiTemperature: 0.7,
+  aiMaxTokens: 4096,
+  aiIncludeDocContext: true,
+  aiDocContextMaxChars: 8000,
+  aiSendSelectionByDefault: true,
+  aiCoWriteEnabled: false,
+  aiCoWriteDelayMs: 400,
+  aiCoWriteMaxContextChars: 800,
+  aiFullDocMaxChars: 80000,
+  aiDoubleCtrlShortcut: true,
 })
 
 function readSettings(): AppSettings {
@@ -365,28 +384,45 @@ export function createWebElectronApi(): ElectronAPI {
 
     saveArrayBufferAs: async (buffer, defaultFileName) => {
       const name = defaultFileName || 'image.png'
+      const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+      const isHtml = ext === 'html' || ext === 'htm'
+      const mime = isHtml ? 'text/html;charset=utf-8' : 'application/octet-stream'
       if ('showSaveFilePicker' in window) {
         try {
           const handle = await (window as any).showSaveFilePicker({
             suggestedName: name,
             types: [
-              {
-                accept: {
-                  'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'],
-                },
-              },
+              isHtml
+                ? { description: 'HTML', accept: { 'text/html': ['.html', '.htm'] } }
+                : {
+                    description: 'Images',
+                    accept: {
+                      'image/*': [
+                        '.png',
+                        '.jpg',
+                        '.jpeg',
+                        '.gif',
+                        '.webp',
+                        '.svg',
+                        '.bmp',
+                        '.avif',
+                      ],
+                    },
+                  },
             ],
           })
           const w = await handle.createWritable()
-          await w.write(new Blob([buffer]))
+          await w.write(new Blob([buffer], { type: mime }))
           await w.close()
           const f = await handle.getFile()
           return f.name
-        } catch {
-          return null
+        } catch (err: any) {
+          // User dismissed the picker — treat as cancel; rethrow real I/O failures
+          if (err?.name === 'AbortError') return null
+          throw err
         }
       }
-      downloadUint8Array(new Uint8Array(buffer), name, 'application/octet-stream')
+      downloadUint8Array(new Uint8Array(buffer), name, mime)
       return name
     },
 
@@ -602,6 +638,8 @@ export function createWebElectronApi(): ElectronAPI {
       window.dispatchEvent(new CustomEvent('web:app-menu-open'))
     },
     onMaximizeChange: () => () => {},
+    onWeixinHtmlWindowState: () => () => {},
+    onOpenAiSettings: () => () => {},
 
     getDrawioIndexUrl: async () => null,
 
@@ -669,6 +707,8 @@ export function createWebElectronApi(): ElectronAPI {
     getWisemappingStandaloneInitial: async () => null,
     wisemappingStandaloneCommit: async () => ({ ok: false }),
     onWisemappingStandaloneCommit: () => () => {},
+
+    ai: webAiApi,
 
     sync: {
       listPlatforms: async () => [],

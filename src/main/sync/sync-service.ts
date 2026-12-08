@@ -383,13 +383,20 @@ export class SyncService {
         title: payload.title,
         markdown: payload.markdown,
         html: payload.html,
+        rawHtml: payload.rawHtml,
+        contentMode: payload.contentMode,
         cover: payload.cover,
         tags: payload.tags,
       }
 
       const pc = payload.platformContents?.[platformId]
       if (pc) {
-        article = { ...article, html: pc.html, markdown: pc.markdown }
+        article = {
+          ...article,
+          html: pc.html,
+          markdown: pc.markdown,
+          rawHtml: payload.contentMode === 'raw-html' ? pc.html : article.rawHtml,
+        }
       }
 
       try {

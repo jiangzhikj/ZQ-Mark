@@ -9,6 +9,9 @@ export interface Article {
   title: string
   markdown: string    // Markdown 格式内容（主要）
   html?: string       // 原始 HTML（可选，用于某些需要 HTML 的平台）
+  /** Preserved HTML for WeChat-style raw upload (skip structural rewrite). */
+  rawHtml?: string
+  contentMode?: 'editor' | 'raw-html'
   summary?: string
   cover?: string
   tags?: string[]

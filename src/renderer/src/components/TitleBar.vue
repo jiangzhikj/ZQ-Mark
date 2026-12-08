@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Menu, Minus, Square, SquareStack, X, Share2 } from '@/components/icons'
+import { Menu, Minus, Square, SquareStack, X, Share2, Sparkles, FileCode } from '@/components/icons'
 
 const props = withDefaults(
   defineProps<{
@@ -10,13 +10,28 @@ const props = withDefaults(
     sidebarVisible: boolean
     /** 为 true 且 fileName 为空时，中间不显示「未命名」（如欢迎页） */
     hideDefaultTitle?: boolean
+    showAiButton?: boolean
+    aiPanelOpen?: boolean
+    showWeixinHtmlButton?: boolean
+    weixinHtmlOpen?: boolean
+    /** When AI dock is full-height, Win controls move to the panel (far right). */
+    hideWindowControls?: boolean
   }>(),
-  { hideDefaultTitle: false }
+  {
+    hideDefaultTitle: false,
+    showAiButton: false,
+    aiPanelOpen: false,
+    showWeixinHtmlButton: false,
+    weixinHtmlOpen: false,
+    hideWindowControls: false,
+  }
 )
 
 const emit = defineEmits<{
   toggleSidebar: []
   openSync: []
+  toggleAi: []
+  openWeixinHtml: []
 }>()
 
 const { t } = useI18n()
@@ -88,6 +103,26 @@ function onClose() {
         <Share2 :size="16" :stroke-width="1.4" />
       </button>
       <button
+        v-if="showAiButton && !isWeb"
+        class="icon-btn"
+        :class="{ active: aiPanelOpen }"
+        type="button"
+        :title="aiPanelOpen ? t('ai.panel.close') : t('ai.panel.open')"
+        @click="emit('toggleAi')"
+      >
+        <Sparkles :size="16" :stroke-width="1.4" />
+      </button>
+      <button
+        v-if="showWeixinHtmlButton && !isWeb"
+        class="icon-btn"
+        :class="{ active: weixinHtmlOpen }"
+        type="button"
+        :title="t('ai.weixinHtml.title')"
+        @click="emit('openWeixinHtml')"
+      >
+        <FileCode :size="16" :stroke-width="1.4" />
+      </button>
+      <button
         ref="menuBtnRef"
         class="menu-btn"
         type="button"
@@ -105,8 +140,8 @@ function onClose() {
       <span v-if="isModified" class="modified-indicator">&mdash; {{ t('status.modified') }}</span>
     </div>
 
-    <!-- Win/Linux: window control buttons on right -->
-    <div v-if="!isMac && !isWeb" class="window-controls">
+    <!-- Win/Linux: window controls (hidden when full-height AI dock hosts them at far-right) -->
+    <div v-if="!isMac && !isWeb && !hideWindowControls" class="window-controls">
       <button class="win-btn win-btn--minimize" :title="t('titlebar.minimize')" @click="onMinimize">
         <Minus :size="10" :stroke-width="1.2" />
       </button>
@@ -131,6 +166,26 @@ function onClose() {
         <Share2 :size="16" :stroke-width="1.4" />
       </button>
       <button
+        v-if="showAiButton"
+        class="icon-btn"
+        :class="{ active: aiPanelOpen }"
+        type="button"
+        :title="aiPanelOpen ? t('ai.panel.close') : t('ai.panel.open')"
+        @click="emit('toggleAi')"
+      >
+        <Sparkles :size="16" :stroke-width="1.4" />
+      </button>
+      <button
+        v-if="showWeixinHtmlButton"
+        class="icon-btn"
+        :class="{ active: weixinHtmlOpen }"
+        type="button"
+        :title="t('ai.weixinHtml.title')"
+        @click="emit('openWeixinHtml')"
+      >
+        <FileCode :size="16" :stroke-width="1.4" />
+      </button>
+      <button
         ref="menuBtnRef"
         class="menu-btn"
         type="button"
@@ -141,8 +196,29 @@ function onClose() {
       </button>
     </div>
 
-    <!-- Web: empty right slot -->
-    <div v-else class="titlebar-right" />
+    <!-- Web: AI button on right -->
+    <div v-else class="titlebar-right">
+      <button
+        v-if="showAiButton"
+        class="icon-btn"
+        :class="{ active: aiPanelOpen }"
+        type="button"
+        :title="aiPanelOpen ? t('ai.panel.close') : t('ai.panel.open')"
+        @click="emit('toggleAi')"
+      >
+        <Sparkles :size="16" :stroke-width="1.4" />
+      </button>
+      <button
+        v-if="showWeixinHtmlButton"
+        class="icon-btn"
+        :class="{ active: weixinHtmlOpen }"
+        type="button"
+        :title="t('ai.weixinHtml.title')"
+        @click="emit('openWeixinHtml')"
+      >
+        <FileCode :size="16" :stroke-width="1.4" />
+      </button>
+    </div>
   </header>
 </template>
 

@@ -38,6 +38,8 @@ import { messages } from '../shared/i18n'
 import type { SupportedLocale } from '../shared/i18n'
 import { registerUpdaterIPC, checkForUpdate } from './updater'
 import { registerSyncIPC } from './sync/ipc'
+import { registerAiIPC } from './ai/ipc'
+import { broadcastToWeixinHtmlWindows } from './ai/weixin-html-window'
 import { getSyncService } from './sync/sync-service'
 import { closeAllLoginWindows, closeAllDraftWindows } from './sync/login-window'
 import { reportInstallationTelemetry } from './telemetry'
@@ -197,6 +199,25 @@ interface AppSettings {
   mdAssetCustomFolder: string
   /** Markdown 资源文件名：original / uuid */
   mdAssetFileName: 'original' | 'uuid'
+  /** AI 功能总开关 */
+  aiEnabled: boolean
+  aiProviders: import('../../shared/ai/types').AiProviderProfile[]
+  aiProvider: 'openai-compat' | 'ollama'
+  aiProviderPreset: string
+  aiBaseUrl: string
+  aiModel: string
+  aiManagedModels: import('../../shared/ai/types').AiManagedModel[]
+  aiDefaultModelId: string
+  aiTemperature: number
+  aiMaxTokens: number
+  aiIncludeDocContext: boolean
+  aiDocContextMaxChars: number
+  aiSendSelectionByDefault: boolean
+  aiCoWriteEnabled: boolean
+  aiCoWriteDelayMs: number
+  aiCoWriteMaxContextChars: number
+  aiFullDocMaxChars: number
+  aiDoubleCtrlShortcut: boolean
 }
 
 /** Base URL for `{base}/latest.json`. */
@@ -215,6 +236,24 @@ const defaultSettings: AppSettings = {
   mdAssetFolder: 'assets',
   mdAssetCustomFolder: '',
   mdAssetFileName: 'original',
+  aiEnabled: false,
+  aiProviders: [],
+  aiProvider: 'openai-compat',
+  aiProviderPreset: 'openai',
+  aiBaseUrl: 'https://api.openai.com/v1',
+  aiModel: '',
+  aiManagedModels: [],
+  aiDefaultModelId: '',
+  aiTemperature: 0.7,
+  aiMaxTokens: 4096,
+  aiIncludeDocContext: true,
+  aiDocContextMaxChars: 8000,
+  aiSendSelectionByDefault: true,
+  aiCoWriteEnabled: false,
+  aiCoWriteDelayMs: 400,
+  aiCoWriteMaxContextChars: 800,
+  aiFullDocMaxChars: 80000,
+  aiDoubleCtrlShortcut: true,
 }
 
 /** 历史内置默认，启动时自动迁往当前 `defaultSettings.updateUrl` */
@@ -361,6 +400,7 @@ ipcMain.handle('settings:set', (_event, partial: Partial<AppSettings>) => {
   for (const state of getAllStates()) {
     state.window.webContents.send('settings-changed', appSettings)
   }
+  broadcastToWeixinHtmlWindows('settings-changed', appSettings)
   return appSettings
 })
 
@@ -1354,19 +1394,33 @@ ipcMain.handle(
   async (event, buffer: ArrayBuffer, defaultFileName: string) => {
     const win = getWinFromEvent(event)
     if (!win) return null
+    const name = defaultFileName || 'image.png'
+    const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+    const filters =
+      ext === 'html' || ext === 'htm'
+        ? [
+            { name: 'HTML', extensions: ['html', 'htm'] },
+            { name: 'All Files', extensions: ['*'] },
+          ]
+        : [
+            {
+              name: 'Images',
+              extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'],
+            },
+            { name: 'All Files', extensions: ['*'] },
+          ]
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: defaultFileName || 'image.png',
-      filters: [
-        {
-          name: 'Images',
-          extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'],
-        },
-        { name: 'All Files', extensions: ['*'] },
-      ],
+      defaultPath: name,
+      filters,
     })
     if (canceled || !filePath) return null
-    await writeFile(filePath, Buffer.from(buffer))
-    return filePath
+    // Keep HTML extension if the user cleared it in the dialog
+    let outPath = filePath
+    if ((ext === 'html' || ext === 'htm') && !/\.html?$/i.test(outPath)) {
+      outPath = `${outPath}.html`
+    }
+    await writeFile(outPath, Buffer.from(buffer))
+    return outPath
   },
 )
 
@@ -1497,6 +1551,7 @@ nativeTheme.on('updated', () => {
   for (const state of getAllStates()) {
     state.window.webContents.send('theme-changed', theme)
   }
+  broadcastToWeixinHtmlWindows('theme-changed', theme)
 })
 
 // ─── Custom protocol ───
@@ -1548,6 +1603,7 @@ app.whenReady().then(async () => {
   loadRecentFiles()
   registerUpdaterIPC()
   registerSyncIPC()
+  registerAiIPC()
   getSyncService().init()
   registerMenuIPC()
 

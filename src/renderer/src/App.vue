@@ -30,7 +30,17 @@ import UpdateDialog from '@/components/UpdateDialog.vue'
 import SaveFormatDialog from '@/components/SaveFormatDialog.vue'
 import ExportPdfDialog from '@/components/ExportPdfDialog.vue'
 import SyncWindowView from '@/components/sync/SyncWindowView.vue'
+import AiSidePanel from '@/components/ai/AiSidePanel.vue'
+import AiFullDocPolishDialog from '@/components/ai/AiFullDocPolishDialog.vue'
+import AiWeixinHtmlWindowView from '@/components/ai/AiWeixinHtmlWindowView.vue'
+import AiRevisionPanel from '@/components/ai/AiRevisionPanel.vue'
 import { useSync } from '@/composables/useSync'
+import { useAi } from '@/composables/useAi'
+import type { AiActionId, AiPolishStyleId } from '../../shared/ai/types'
+import { translateTargetForLocale } from '../../shared/ai/prompts'
+import { bindAiCoWriteBridge } from '@/components/zq-editor/extensions/ai-cowrite'
+import { setSlashAiAvailable } from '@/components/zq-editor/extensions/slash-command/slash-ai-state'
+import { ZqMessage } from '@/components/ui'
 import WebAppMenu from '@/components/WebAppMenu.vue'
 import { ZqEditor } from '@/components/zq-editor'
 import { replaceEditorContent } from '@/components/zq-editor/utils/replace-editor-content'
@@ -56,6 +66,32 @@ import { normalizeMdAssetSettings, normalizeMdAssetCustomFolder } from '../../sh
 
 const { themeMode, setThemeMode } = useTheme()
 const { t, locale } = useI18n()
+
+const {
+  aiSettings,
+  isAiReady,
+  panelOpen: aiPanelOpen,
+  bindAiEditor,
+  refreshAiState,
+  syncAiSettingsFromApp,
+  togglePanel: toggleAiPanel,
+  setPanelOpen: setAiPanelOpen,
+  buildEditorContext,
+  cancelAiStream,
+  startInlinePreview,
+  openRewritePanel,
+  resetAllAiEditorSessions,
+  clearChat,
+  isAiSessionBusy,
+  isFullDocPolishActive,
+  startFullDocPolish,
+  requestCoWriteSuggestion,
+  setCoWriteSuggestion,
+  applyToEditor,
+} = useAi()
+
+const aiFullDocDialogVisible = ref(false)
+const aiWeixinHtmlWindowOpen = ref(false)
 
 const {
   fileName,
@@ -139,6 +175,7 @@ const {
 
 const sidebarVisible = ref(true)
 const settingsVisible = ref(false)
+const settingsInitialTab = ref<'general' | 'appearance' | 'editor' | 'ai' | 'plugins' | 'sync' | 'about' | undefined>()
 const aboutDialogVisible = ref(false)
 const updateDialogVisible = ref(false)
 const updateUrl = ref('')
@@ -185,12 +222,15 @@ const excalidrawStandaloneMode = urlSearchParams.get('excalidrawStandalone') ===
 const wisemappingStandaloneMode = urlSearchParams.get('wisemappingStandalone') === '1'
 /** 独立同步窗口（仅 Electron） */
 const syncStandaloneMode = urlSearchParams.get('syncStandalone') === '1'
+/** 独立公众号 HTML 窗口（仅 Electron） */
+const weixinHtmlStandaloneMode = urlSearchParams.get('weixinHtmlStandalone') === '1'
 /** 主进程在创建独立窗口时附带 appLocale，与主窗口语言一致（先于首帧渲染） */
 if (
   drawioStandaloneMode ||
   excalidrawStandaloneMode ||
   wisemappingStandaloneMode ||
-  syncStandaloneMode
+  syncStandaloneMode ||
+  weixinHtmlStandaloneMode
 ) {
   const al = urlSearchParams.get('appLocale')
   if (al === 'zh-CN' || al === 'zh-TW' || al === 'en') {
@@ -396,6 +436,13 @@ const showWelcome = computed(() => {
   return !hasOpenedFile.value && !fileName.value
 })
 
+const showAiHeaderButton = computed(
+  () =>
+    aiSettings.value.aiEnabled &&
+    !showWelcome.value &&
+    !showWorkspaceEmptyState.value,
+)
+
 const showFileTree = computed(() => isLibraryMode.value || isFolderMode.value)
 
 const fileTreeMode = computed<'library' | 'folder'>(() =>
@@ -513,6 +560,10 @@ function toggleSourceMode() {
 
 async function onConfirmSourceMode() {
   sourceModeConfirmVisible.value = false
+  resetAllAiEditorSessions()
+  clearChat()
+  aiFullDocDialogVisible.value = false
+  await closeWeixinHtmlWindow()
   sourceContent.value = await getMarkdownForSourceView()
   sourceMode.value = true
   setSourceModeActive(true)
@@ -528,9 +579,228 @@ function onSourceInput() {
   onEditorUpdate(sourceContent.value)
 }
 
-function openSettings() {
+function openSettings(tab?: typeof settingsInitialTab.value) {
+  settingsInitialTab.value = tab
   settingsVisible.value = true
 }
+
+function resetAiOnDocSwitch() {
+  resetAllAiEditorSessions()
+  clearChat()
+  aiFullDocDialogVisible.value = false
+  // The standalone WeChat HTML window holds a snapshot of the previous document
+  void closeWeixinHtmlWindow()
+}
+
+async function closeWeixinHtmlWindow(): Promise<void> {
+  // Always invoke IPC: the open flag can lag behind window creation (ready-to-show).
+  aiWeixinHtmlWindowOpen.value = false
+  try {
+    await window.electron?.ai?.weixinHtml?.closeWindow?.()
+  } catch {
+    /* ignore */
+  }
+}
+
+async function onAiAction(
+  actionId: AiActionId,
+  selectedText: string,
+  options?: { polishStyle?: AiPolishStyleId },
+) {
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  if (isAiSessionBusy()) {
+    ZqMessage.warning(t('ai.errors.busy'))
+    return
+  }
+  if (!isAiReady.value) {
+    ZqMessage.warning(t('ai.errors.notConfigured'))
+    openSettings('ai')
+    return
+  }
+  if (!selectedText.trim() && actionId !== 'continue') {
+    ZqMessage.warning(t('ai.errors.noSelection'))
+    return
+  }
+
+  try {
+    await startInlinePreview(actionId, selectedText, {
+      translateTargetLanguage:
+        actionId === 'translate' ? translateTargetForLocale(locale.value) : undefined,
+      polishStyle: options?.polishStyle,
+      editor: tiptapEditor.value,
+    })
+  } catch (e: any) {
+    ZqMessage.error(mapAiErrorMessage(e?.message || t('ai.errors.generic')))
+  }
+}
+
+function onDeepRewrite(selectedText: string) {
+  if (!isAiReady.value) {
+    ZqMessage.warning(t('ai.errors.notConfigured'))
+    openSettings('ai')
+    return
+  }
+  if (isFullDocPolishActive()) {
+    ZqMessage.warning(t('ai.errors.busy'))
+    return
+  }
+  try {
+    openRewritePanel(selectedText, 'rewrite')
+  } catch (e: any) {
+    if (e?.message === 'Busy') {
+      ZqMessage.warning(t('ai.errors.busy'))
+    }
+  }
+}
+
+async function onStartFullDocPolish() {
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  if (!isAiReady.value) {
+    ZqMessage.warning(t('ai.errors.notConfigured'))
+    openSettings('ai')
+    return
+  }
+  aiFullDocDialogVisible.value = true
+  try {
+    await startFullDocPolish()
+  } catch (e: any) {
+    aiFullDocDialogVisible.value = false
+    ZqMessage.error(mapAiErrorMessage(e?.message || t('ai.errors.generic')))
+  }
+}
+
+async function onStartWeixinHtml() {
+  if (appPlatform.value === 'web') {
+    ZqMessage.warning(t('ai.weixinHtml.syncDesktopOnly'))
+    return
+  }
+  // Already open → focus/restore via main process (do not re-validate empty doc)
+  if (aiWeixinHtmlWindowOpen.value) {
+    try {
+      await window.electron?.ai?.weixinHtml?.openWindow?.()
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  if (!isAiReady.value) {
+    ZqMessage.warning(t('ai.errors.notConfigured'))
+    openSettings('ai')
+    return
+  }
+  const ctx = buildEditorContext()
+  if (!ctx.documentMarkdown.trim()) {
+    ZqMessage.warning(t('ai.errors.noContent'))
+    return
+  }
+  if (ctx.documentMarkdown.length > (aiSettings.value.aiFullDocMaxChars || 0)) {
+    ZqMessage.warning(t('ai.errors.docTooLong'))
+    return
+  }
+  try {
+    const opened = await window.electron?.ai?.weixinHtml?.openWindow?.()
+    if (!opened) {
+      ZqMessage.error(t('ai.errors.generic'))
+      return
+    }
+    // Optimistic: main also broadcasts on create; avoid TitleBar lag before ready-to-show
+    aiWeixinHtmlWindowOpen.value = true
+  } catch (e: any) {
+    ZqMessage.error(mapAiErrorMessage(e?.message || t('ai.errors.generic')))
+  }
+}
+
+function mapAiErrorMessage(message: string): string {
+  if (message === 'AI not configured' || message === 'API key not configured') {
+    return t('ai.errors.notConfigured')
+  }
+  if (message === 'API key missing') return t('ai.errors.apiKeyMissing')
+  if (message === 'No selection') return t('ai.errors.noSelection')
+  if (message === 'Busy') return t('ai.errors.busy')
+  if (message === 'Document too long') return t('ai.errors.docTooLong')
+  if (message === 'No content') return t('ai.errors.noContent')
+  if (message === 'Cancelled') return t('ai.errors.cancelled')
+  if (message.startsWith('HTTP') || message.includes('fetch')) {
+    return t('ai.errors.network')
+  }
+  return message || t('ai.errors.generic')
+}
+
+async function onRunAiDefault() {
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  if (!isAiReady.value) {
+    ZqMessage.warning(t('ai.errors.notConfigured'))
+    openSettings('ai')
+    return
+  }
+  if (isAiSessionBusy()) {
+    ZqMessage.warning(t('ai.errors.busy'))
+    return
+  }
+  const ctx = buildEditorContext(tiptapEditor.value)
+  if (ctx.hasSelection) {
+    await onAiAction('polish', ctx.selectedText)
+    return
+  }
+  await onAiAction('continue', '')
+}
+
+function onOpenAiPanel() {
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  toggleAiPanel()
+}
+
+function onDoubleCtrlOpenAiPanel() {
+  if (sourceMode.value) {
+    ZqMessage.warning(t('ai.errors.sourceMode'))
+    return
+  }
+  setAiPanelOpen(true)
+}
+
+function onNeedAiSetup() {
+  ZqMessage.warning(t('ai.errors.notConfigured'))
+  openSettings('ai')
+}
+
+watch(isAiReady, (ready) => {
+  setSlashAiAvailable(ready)
+}, { immediate: true })
+
+watch(
+  () => aiSettings.value.aiEnabled,
+  (enabled) => {
+    if (!enabled && aiPanelOpen.value) {
+      setAiPanelOpen(false)
+    }
+  },
+)
+
+watch([showWelcome, showWorkspaceEmptyState], ([welcome, empty]) => {
+  if (welcome || empty) {
+    bindAiEditor(null)
+  }
+})
+
+watch(editorDocumentKey, () => {
+  resetAiOnDocSwitch()
+})
 
 function triggerCheckUpdate() {
   updateDialogVisible.value = true
@@ -652,6 +922,20 @@ function onEditorReady(editor: any) {
       } finally {
         suppressSourceSync = false
       }
+    },
+  })
+  bindAiEditor(editor as Editor, () => fileName.value || 'untitled')
+
+  bindAiCoWriteBridge({
+    isEnabled: () => aiSettings.value.aiCoWriteEnabled && isAiReady.value,
+    isBusy: () => isAiSessionBusy(),
+    getDelayMs: () => aiSettings.value.aiCoWriteDelayMs,
+    getMaxContextChars: () => aiSettings.value.aiCoWriteMaxContextChars,
+    requestSuggestion: requestCoWriteSuggestion,
+    onSuggestion: (text) => setCoWriteSuggestion(text),
+    onAccept: (text) => {
+      applyToEditor(text, 'insertAtCursor')
+      setCoWriteSuggestion(null)
     },
   })
 
@@ -1030,6 +1314,9 @@ async function onWelcomeOpenRecent(fp: string) {
 let cleanupMenuAction: (() => void) | null = null
 let cleanupLoadFile: (() => void) | null = null
 let cleanupSettingsChanged: (() => void) | null = null
+let cleanupWeixinWindowState: (() => void) | null = null
+let cleanupOpenAiSettings: (() => void) | null = null
+let cleanupWeixinContext: (() => void) | null = null
 let cleanupUnsavedFromMain: (() => void) | null = null
 let cleanupUpdateListener: (() => void) | null = null
 
@@ -1088,6 +1375,7 @@ async function refreshWisemappingBundleStatus() {
 let cleanupDrawioBundleReady: (() => void) | null = null
 let cleanupExcalidrawBundleReady: (() => void) | null = null
 let cleanupWisemappingBundleReady: (() => void) | null = null
+let cleanupDoubleCtrl: (() => void) | null = null
 
 onMounted(async () => {
   const platform = await window.electron.getPlatform()
@@ -1098,7 +1386,8 @@ onMounted(async () => {
     (drawioStandaloneMode ||
       excalidrawStandaloneMode ||
       wisemappingStandaloneMode ||
-      syncStandaloneMode) &&
+      syncStandaloneMode ||
+      weixinHtmlStandaloneMode) &&
     platform !== 'web'
   ) {
     const settings = await window.electron.getSettings()
@@ -1214,6 +1503,9 @@ onMounted(async () => {
   applyMdAssetSettingsFromPartial(settings)
   saveFormatAskDialog.value = settings.saveFormatAskDialog !== false
   saveFormatDefault.value = settings.saveFormatDefault === 'zq' ? 'zq' : 'md'
+  syncAiSettingsFromApp(settings)
+  await refreshAiState()
+  setSlashAiAvailable(isAiReady.value)
 
   await refreshDrawioBundleStatus()
   await refreshExcalidrawBundleStatus()
@@ -1266,6 +1558,24 @@ onMounted(async () => {
     })
   })
 
+  cleanupWeixinWindowState = window.electron.onWeixinHtmlWindowState?.((open) => {
+    aiWeixinHtmlWindowOpen.value = open
+  }) ?? null
+
+  cleanupOpenAiSettings = window.electron.onOpenAiSettings?.(() => {
+    openSettings('ai')
+  }) ?? null
+
+  cleanupWeixinContext = window.electron?.ai?.weixinHtml?.onCollectContext?.((replyChannel) => {
+    const ctx = buildEditorContext()
+    const fileNameValue = fileName.value || 'untitled'
+    window.electron?.ai?.weixinHtml?.replyContext(replyChannel, {
+      markdown: ctx.documentMarkdown || '',
+      fileName: fileNameValue,
+      docPath: editorUploadOptions.value.getDocPath() ?? null,
+    })
+  }) ?? null
+
   cleanupSettingsChanged = window.electron.onSettingsChanged((s) => {
     updateUrl.value = s.updateUrl || ''
     telemetryEnabled.value = s.telemetryEnabled !== false
@@ -1289,6 +1599,8 @@ onMounted(async () => {
     if (s.saveFormatDefault !== undefined) {
       saveFormatDefault.value = s.saveFormatDefault === 'zq' ? 'zq' : 'md'
     }
+    syncAiSettingsFromApp(s)
+    void refreshAiState()
   })
 
   cleanupUnsavedFromMain = window.electron.onUnsavedDialogShow(() => {
@@ -1310,19 +1622,40 @@ onMounted(async () => {
     await nextTick()
     skipWebPersist.value = false
   }
+
+  let lastCtrlTap = 0
+  const onDoubleCtrl = (e: KeyboardEvent) => {
+    if (!aiSettings.value.aiDoubleCtrlShortcut) return
+    if (e.key !== 'Control' && e.key !== 'Meta') return
+    const now = Date.now()
+    if (now - lastCtrlTap < 450) {
+      onDoubleCtrlOpenAiPanel()
+      lastCtrlTap = 0
+    } else {
+      lastCtrlTap = now
+    }
+  }
+  window.addEventListener('keydown', onDoubleCtrl)
+  cleanupDoubleCtrl = () => window.removeEventListener('keydown', onDoubleCtrl)
 })
 
 onUnmounted(() => {
+  window.electron?.ai?.cancelAll?.()
   cleanupMenuAction?.()
   cleanupLoadFile?.()
   cleanupSettingsChanged?.()
+  cleanupWeixinWindowState?.()
+  cleanupOpenAiSettings?.()
+  cleanupWeixinContext?.()
   cleanupUnsavedFromMain?.()
   cleanupUpdateListener?.()
   cleanupDrawioBundleReady?.()
   cleanupExcalidrawBundleReady?.()
   cleanupWisemappingBundleReady?.()
+  cleanupDoubleCtrl?.()
   cleanupWebLocale?.()
   cleanupBeforeUnload?.()
+  bindAiCoWriteBridge(null)
   if (webPersistTimer) {
     clearTimeout(webPersistTimer)
     webPersistTimer = null
@@ -1332,6 +1665,7 @@ onUnmounted(() => {
 
 <template>
   <SyncWindowView v-if="syncStandaloneMode" />
+  <AiWeixinHtmlWindowView v-else-if="weixinHtmlStandaloneMode" />
   <WisemappingStandaloneView v-else-if="wisemappingStandaloneMode" />
   <ExcalidrawStandaloneView v-else-if="excalidrawStandaloneMode" />
   <DrawioStandaloneView v-else-if="drawioStandaloneMode" />
@@ -1356,91 +1690,122 @@ onUnmounted(() => {
       @move-item="onMoveItem"
       @refresh="onRefreshFileTree"
     />
-    <div class="app-right">
-      <template v-if="showWelcome">
-        <TitleBar
-          file-name=""
-          hide-default-title
-          :is-modified="false"
-          :sidebar-visible="false"
-          @toggle-sidebar="toggleSidebar"
-          @open-sync="openSyncPanel"
-        />
-        <WelcomeScreen
-          @open-file="onWelcomeOpenFile"
-          @new-document="onWelcomeNewDocument"
-          @new-library="onWelcomeNewLibrary"
-          @open-recent="onWelcomeOpenRecent"
-        />
-      </template>
-      <template v-else>
-        <TitleBar
-          :file-name="displayFileName"
-          :is-modified="isModified"
-          :sidebar-visible="sidebarVisible"
-          @toggle-sidebar="toggleSidebar"
-          @open-sync="openSyncPanel"
-        />
-        <div v-if="showWorkspaceEmptyState" class="library-empty-state">
-          <div class="library-empty-icon">
-            <FileText
-              class="library-empty-icon__lucide"
-              :size="48"
-              :stroke-width="1.2"
-            />
-          </div>
-          <p class="library-empty-text">{{
-            isFolderMode ? $t('folder.selectOrCreateFile') : $t('library.selectOrCreateDoc')
-          }}</p>
-        </div>
-        <template v-else>
-          <div v-show="sourceMode" class="editor-area source-mode-area">
-            <textarea
-              ref="sourceTextareaRef"
-              v-model="sourceContent"
-              class="source-textarea"
-              spellcheck="false"
-              @input="onSourceInput"
-            />
-          </div>
-          <div v-show="!sourceMode" class="editor-area">
-            <ZqScrollbar ref="editorScrollbarRef" height="100%">
-              <ZqEditor
-                :key="editorDocumentKey"
-                ref="editorRef"
-                mode="full"
-                :upload-options="editorUploadOptions"
-                @ready="onEditorReady"
-                @change="onEditorChange"
-              />
-            </ZqScrollbar>
-            <div v-if="largeFileTruncated" class="large-file-banner">
-              <span class="large-file-banner__text">
-                {{ $t('largeFile.truncatedWarning') }}
-                —
-                {{ $t('largeFile.loadedLines', { loaded: largeFileLoadedLines }) }}
-                / {{ $t('largeFile.totalLines', { total: largeFileTotalLines }) }}
-              </span>
-              <template v-if="largeFileLoading">
-                <span class="large-file-banner__loading">{{ $t('largeFile.loading') }}</span>
-              </template>
-              <template v-else>
-                <button class="large-file-banner__btn" @click="loadMoreLines">{{ $t('largeFile.loadMore') }}</button>
-                <!-- <button class="large-file-banner__btn large-file-banner__btn--secondary" @click="loadAllLines">{{ $t('largeFile.loadAll') }}</button> -->
-              </template>
-            </div>
-          </div>
-          <StatusBar
-            :characters="stats.characters"
-            :lines="stats.lines"
-            :words="stats.words"
-            :is-modified="isModified"
+    <div
+      class="app-right"
+      :class="{ 'app-right--with-ai': aiPanelOpen && !showWelcome && !showWorkspaceEmptyState && !sourceMode }"
+    >
+      <div class="app-main">
+        <template v-if="showWelcome">
+          <TitleBar
+            file-name=""
+            hide-default-title
+            :is-modified="false"
+            :sidebar-visible="false"
+            @toggle-sidebar="toggleSidebar"
+            @open-sync="openSyncPanel"
+          />
+          <WelcomeScreen
+            @open-file="onWelcomeOpenFile"
+            @new-document="onWelcomeNewDocument"
+            @new-library="onWelcomeNewLibrary"
+            @open-recent="onWelcomeOpenRecent"
           />
         </template>
-      </template>
+        <template v-else>
+          <TitleBar
+            :file-name="displayFileName"
+            :is-modified="isModified"
+            :sidebar-visible="sidebarVisible"
+            :show-ai-button="showAiHeaderButton"
+            :ai-panel-open="aiPanelOpen"
+            :show-weixin-html-button="showAiHeaderButton"
+            :weixin-html-open="aiWeixinHtmlWindowOpen"
+            :hide-window-controls="
+              aiPanelOpen &&
+              !showWorkspaceEmptyState &&
+              !sourceMode &&
+              appPlatform !== 'darwin' &&
+              appPlatform !== 'web'
+            "
+            @toggle-sidebar="toggleSidebar"
+            @open-sync="openSyncPanel"
+            @toggle-ai="onOpenAiPanel"
+            @open-weixin-html="onStartWeixinHtml"
+          />
+          <div v-if="showWorkspaceEmptyState" class="library-empty-state">
+            <div class="library-empty-icon">
+              <FileText
+                class="library-empty-icon__lucide"
+                :size="48"
+                :stroke-width="1.2"
+              />
+            </div>
+            <p class="library-empty-text">{{
+              isFolderMode ? $t('folder.selectOrCreateFile') : $t('library.selectOrCreateDoc')
+            }}</p>
+          </div>
+          <template v-else>
+            <div v-show="sourceMode" class="editor-area source-mode-area">
+              <textarea
+                ref="sourceTextareaRef"
+                v-model="sourceContent"
+                class="source-textarea"
+                spellcheck="false"
+                @input="onSourceInput"
+              />
+            </div>
+            <div v-show="!sourceMode" class="editor-area">
+              <div class="editor-area__main">
+                <ZqScrollbar ref="editorScrollbarRef" height="100%">
+                  <ZqEditor
+                    :key="editorDocumentKey"
+                    ref="editorRef"
+                    mode="full"
+                    :upload-options="editorUploadOptions"
+                    @ready="onEditorReady"
+                    @change="onEditorChange"
+                    @ai-action="onAiAction"
+                    @deep-rewrite="onDeepRewrite"
+                    @need-ai-setup="onNeedAiSetup"
+                    @open-ai-panel="onOpenAiPanel"
+                    @run-ai-default="onRunAiDefault"
+                  />
+                </ZqScrollbar>
+                <div v-if="largeFileTruncated" class="large-file-banner">
+                  <span class="large-file-banner__text">
+                    {{ $t('largeFile.truncatedWarning') }}
+                    —
+                    {{ $t('largeFile.loadedLines', { loaded: largeFileLoadedLines }) }}
+                    / {{ $t('largeFile.totalLines', { total: largeFileTotalLines }) }}
+                  </span>
+                  <template v-if="largeFileLoading">
+                    <span class="large-file-banner__loading">{{ $t('largeFile.loading') }}</span>
+                  </template>
+                  <template v-else>
+                    <button class="large-file-banner__btn" @click="loadMoreLines">{{ $t('largeFile.loadMore') }}</button>
+                  </template>
+                </div>
+              </div>
+            </div>
+            <StatusBar
+              :characters="stats.characters"
+              :lines="stats.lines"
+              :words="stats.words"
+              :is-modified="isModified"
+            />
+          </template>
+        </template>
+      </div>
+      <AiSidePanel
+        v-if="aiPanelOpen && !showWelcome && !showWorkspaceEmptyState && !sourceMode"
+        :show-window-controls="appPlatform !== 'darwin' && appPlatform !== 'web'"
+        @open-settings="openSettings('ai')"
+        @full-doc-polish="onStartFullDocPolish"
+      />
     </div>
     <Settings
       :visible="settingsVisible"
+      :initial-tab="settingsInitialTab"
       :current-locale="localeMode"
       :current-theme="themeMode"
       :auto-save="autoSaveEnabled"
@@ -1457,7 +1822,7 @@ onUnmounted(() => {
       :save-format-default="saveFormatDefault"
       :drawio-bundle-ready="drawioBundleReady"
       :show-plugin-center="appPlatform !== 'web'"
-      @close="settingsVisible = false"
+      @close="settingsVisible = false; settingsInitialTab = undefined"
       @change-locale="onChangeLocale"
       @change-theme="onChangeTheme"
       @change-auto-save="onChangeAutoSave"
@@ -1521,6 +1886,11 @@ onUnmounted(() => {
       @export="onExportPdfConfirm"
       @cancel="onExportPdfCancel"
     />
+    <AiFullDocPolishDialog
+      :visible="aiFullDocDialogVisible"
+      @close="aiFullDocDialogVisible = false"
+    />
+    <AiRevisionPanel />
     <ConfirmDialog
       :visible="unsavedDialogVisible"
       :title="$t('dialog.unsavedTitle')"
@@ -1551,6 +1921,20 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+/* AI dock sits full-height beside titlebar + editor + statusbar (like left Sidebar) */
+.app-right--with-ai {
+  flex-direction: row;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .editor-area {
   flex: 1;
   min-height: 0;
@@ -1558,7 +1942,15 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-editor);
+}
 
+.editor-area__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .editor-area :deep(.zq-scrollbar) {

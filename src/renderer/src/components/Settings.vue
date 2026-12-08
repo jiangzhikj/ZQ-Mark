@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Bot,
   Code,
   Info,
   Palette,
@@ -13,6 +14,7 @@ import {
 import { ZqScrollbar } from '@/components/ui'
 import SettingsAppearanceTab from './settings/SettingsAppearanceTab.vue'
 import SettingsEditorTab from './settings/SettingsEditorTab.vue'
+import SettingsAiTab from './settings/SettingsAiTab.vue'
 import SettingsGeneralTab from './settings/SettingsGeneralTab.vue'
 import SettingsPluginsTab from './settings/SettingsPluginsTab.vue'
 import SettingsAboutTab from './settings/SettingsAboutTab.vue'
@@ -20,6 +22,7 @@ import SettingsSyncTab from './settings/SettingsSyncTab.vue'
 
 const props = defineProps<{
   visible: boolean
+  initialTab?: 'general' | 'appearance' | 'editor' | 'ai' | 'plugins' | 'sync' | 'about'
   currentLocale: string
   currentTheme: string
   autoSave: boolean
@@ -61,7 +64,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const activeTab = ref<'general' | 'appearance' | 'editor' | 'plugins' | 'sync' | 'about'>(
+const activeTab = ref<'general' | 'appearance' | 'editor' | 'ai' | 'plugins' | 'sync' | 'about'>(
   'general',
 )
 
@@ -202,6 +205,9 @@ function onSaveFormatDefaultChange(format: 'md' | 'zq') {
 }
 
 watch(() => props.visible, (v) => {
+  if (v && props.initialTab) {
+    activeTab.value = props.initialTab
+  }
   if (!v) {
     activeTab.value = 'general'
   }
@@ -241,6 +247,15 @@ watch(() => props.visible, (v) => {
             >
               <Code :size="16" :stroke-width="1.3" />
               {{ t('settings.editor') }}
+            </button>
+            <button
+              type="button"
+              class="nav-item"
+              :class="{ active: activeTab === 'ai' }"
+              @click="activeTab = 'ai'"
+            >
+              <Bot :size="16" :stroke-width="1.3" />
+              {{ t('settings.aiTab') }}
             </button>
             <button
               v-if="showPluginCenter"
@@ -317,6 +332,11 @@ watch(() => props.visible, (v) => {
                   @update:md-asset-folder="onMdAssetFolderChange"
                   @update:md-asset-custom-folder="onMdAssetCustomFolderChange"
                   @update:md-asset-file-name="onMdAssetFileNameChange"
+                />
+
+                <SettingsAiTab
+                  v-show="activeTab === 'ai'"
+                  :is-web-platform="isWebPlatform"
                 />
 
                 <SettingsPluginsTab

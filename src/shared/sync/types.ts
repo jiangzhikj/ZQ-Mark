@@ -51,10 +51,16 @@ export interface SyncPlatformContent {
   markdown: string
 }
 
+export type SyncContentMode = 'editor' | 'raw-html'
+
 export interface SyncArticlePayload {
   title: string
   markdown: string
   html?: string
+  /** Prefer this body HTML for platforms that support raw upload (e.g. WeChat). */
+  rawHtml?: string
+  /** When `raw-html`, adapters should preserve structure and skip TipTap-oriented rewrites. */
+  contentMode?: SyncContentMode
   cover?: string
   tags?: string[]
   platformContents?: Record<string, SyncPlatformContent>

@@ -326,9 +326,15 @@ export async function buildZqZipBytes(
 
 export function downloadUint8Array(data: Uint8Array, filename: string, mime: string): void {
   const blob = new Blob([data], { type: mime })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
+  a.href = url
   a.download = filename
+  a.rel = 'noopener'
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(a.href)
+  a.remove()
+  // Delay revoke so the browser can start the download
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
 }

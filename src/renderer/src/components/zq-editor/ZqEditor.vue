@@ -24,6 +24,10 @@ import SearchReplacePanel from './menus/SearchReplacePanel.vue';
 import TableContextMenu from './menus/TableContextMenu.vue';
 import TableFloatingToolbar from './menus/TableFloatingToolbar.vue';
 import TableHandles from './menus/TableHandles.vue';
+import AiInlinePreviewCard from '@/components/ai/AiInlinePreviewCard.vue';
+import { useAi } from '@/composables/useAi';
+import { useI18n } from 'vue-i18n';
+import { translateTargetForLocale } from '../../../../shared/ai/prompts';
 
 import 'katex/dist/katex.min.css';
 import './styles/editor.scss';
@@ -57,7 +61,30 @@ const emit = defineEmits<{
   ready: [editor: any];
   focus: [event: FocusEvent];
   blur: [event: FocusEvent];
+  aiAction: [
+    actionId: import('../../../../shared/ai/types').AiActionId,
+    selectedText: string,
+    options?: { polishStyle?: import('../../../../shared/ai/types').AiPolishStyleId },
+  ];
+  deepRewrite: [selectedText: string];
+  openAiPanel: [];
+  runAiDefault: [];
+  needAiSetup: [];
 }>();
+
+const { locale, t } = useI18n();
+const {
+  inlinePreview,
+  streamingText,
+  isStreaming,
+  regenerateInlinePreview,
+  acceptInlinePreview,
+  discardInlinePreview,
+  cancelAiStream,
+  setInlinePreviewViewMode,
+  toggleInlinePreviewShowOriginal,
+  openRewritePanel,
+} = useAi();
 
 const editorContainerRef = ref<HTMLElement>();
 
@@ -100,6 +127,18 @@ function shouldShowBubble({ state, from, to }: { state: any; from: number; to: n
   const text = state.doc.textBetween(from, to, ' ');
   return text.trim().length > 0;
 }
+
+function bubbleMenuAppendTo(): HTMLElement {
+  return document.body;
+}
+
+const bubbleMenuOptions = {
+  strategy: 'fixed' as const,
+  placement: 'top' as const,
+  offset: 8,
+  flip: true,
+  shift: { padding: 8 },
+};
 
 function onCustomUpload(e: Event) {
   const detail = (e as CustomEvent).detail;
@@ -247,6 +286,58 @@ function closeTableContextMenu() {
   tableContextMenuCell.value = null;
 }
 
+function onOpenAiPanel() {
+  emit('openAiPanel');
+}
+
+function onRunAiDefault() {
+  emit('runAiDefault');
+}
+
+function onAiAction(
+  actionId: import('../../../../shared/ai/types').AiActionId,
+  selectedText: string,
+  options?: { polishStyle?: import('../../../../shared/ai/types').AiPolishStyleId },
+) {
+  emit('aiAction', actionId, selectedText, options);
+}
+
+function onDeepRewrite(selectedText: string) {
+  emit('deepRewrite', selectedText);
+}
+
+function onNeedAiSetup() {
+  emit('needAiSetup');
+}
+
+async function onInlineRegenerate() {
+  try {
+    await regenerateInlinePreview({
+      translateTargetLanguage:
+        inlinePreview.value?.actionId === 'translate'
+          ? translateTargetForLocale(locale.value)
+          : undefined,
+    });
+  } catch (e: any) {
+    const msg = e?.message || '';
+    if (msg === 'Busy') ZqMessage.warning(t('ai.errors.busy'));
+    else if (msg === 'AI not configured' || msg === 'API key not configured') {
+      ZqMessage.warning(t('ai.errors.notConfigured'));
+    } else if (msg === 'Cancelled') return;
+    else ZqMessage.error(msg || t('ai.errors.generic'));
+  }
+}
+
+function onInlineDeepRewrite() {
+  const preview = inlinePreview.value;
+  if (!preview) return
+  try {
+    openRewritePanel(preview.originalText, 'rewrite')
+  } catch (e: any) {
+    if (e?.message === 'Busy') ZqMessage.warning(t('ai.errors.busy'));
+  }
+}
+
 onMounted(() => {
   const el = editorContainerRef.value;
   if (el) {
@@ -255,6 +346,8 @@ onMounted(() => {
     el.addEventListener('zq-editor:open-file-selector', onOpenFileSelector as EventListener);
     el.addEventListener('zq-editor:open-emoji-picker', onOpenEmojiPicker as EventListener);
     el.addEventListener('zq-editor:open-search', onOpenSearch as EventListener);
+    el.addEventListener('zq-editor:open-ai-panel', onOpenAiPanel as EventListener);
+    el.addEventListener('zq-editor:run-ai-default', onRunAiDefault as EventListener);
     el.addEventListener('mousedown', onTableRightMouseDown as EventListener, true);
     el.addEventListener('contextmenu', onTableContextMenu as EventListener);
   }
@@ -268,6 +361,8 @@ onBeforeUnmount(() => {
     el.removeEventListener('zq-editor:open-file-selector', onOpenFileSelector as EventListener);
     el.removeEventListener('zq-editor:open-emoji-picker', onOpenEmojiPicker as EventListener);
     el.removeEventListener('zq-editor:open-search', onOpenSearch as EventListener);
+    el.removeEventListener('zq-editor:open-ai-panel', onOpenAiPanel as EventListener);
+    el.removeEventListener('zq-editor:run-ai-default', onRunAiDefault as EventListener);
     el.removeEventListener('mousedown', onTableRightMouseDown as EventListener, true);
     el.removeEventListener('contextmenu', onTableContextMenu as EventListener);
   }
@@ -302,12 +397,33 @@ defineExpose({
     <BubbleMenu
       v-if="editor && !disabled && !readonly"
       :editor="editor"
-      :tippy-options="{ duration: 100, maxWidth: 'none' }"
+      :append-to="bubbleMenuAppendTo"
+      :options="bubbleMenuOptions"
       :should-show="shouldShowBubble"
       class="zq-editor__bubble"
     >
-      <BubbleToolbar :editor="editor" />
+      <BubbleToolbar
+        :editor="editor"
+        @ai-action="onAiAction"
+        @deep-rewrite="onDeepRewrite"
+        @need-ai-setup="onNeedAiSetup"
+      />
     </BubbleMenu>
+
+    <AiInlinePreviewCard
+      v-if="editor"
+      :editor="editor"
+      :preview="inlinePreview"
+      :streaming-text="streamingText"
+      :is-streaming="isStreaming"
+      @discard="discardInlinePreview"
+      @regenerate="onInlineRegenerate"
+      @stop="cancelAiStream"
+      @accept="acceptInlinePreview"
+      @toggle-original="toggleInlinePreviewShowOriginal"
+      @set-view-mode="setInlinePreviewViewMode"
+      @deep-rewrite="onInlineDeepRewrite"
+    />
 
     <!-- Search & Replace panel -->
     <Teleport to="body">
@@ -382,13 +498,11 @@ defineExpose({
   </div>
 </template>
 
-<style scoped>
-.zq-editor__bubble {
-  z-index: 1000;
-}
-</style>
-
 <style>
+/* BubbleMenu is teleported to document.body — needs global z-index above AI side panel */
+.zq-editor__bubble {
+  z-index: 1400;
+}
 .zq-editor__emoji-overlay {
   position: fixed;
   inset: 0;

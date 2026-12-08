@@ -35,6 +35,10 @@ import { ToggleBlock } from './toggle-list';
 import { VideoBlock } from './video';
 import { AudioBlock } from './audio';
 import { LinkOpenModifier } from './link-open-modifier';
+import { AiShortcuts } from './ai-shortcuts';
+import { AiPreviewHighlight } from './ai-preview-highlight';
+import { AiRevisionHighlight } from './ai-revision-highlight';
+import { AiCoWrite } from './ai-cowrite';
 
 export interface EditorExtensionOptions {
   placeholder?: string;
@@ -164,6 +168,10 @@ export function createEditorExtensions(
     }),
     CharacterCount,
     SearchReplace,
+    AiShortcuts,
+    AiPreviewHighlight,
+    AiRevisionHighlight,
+    AiCoWrite,
     Markdown.configure({
       html: true,
       tightLists: true,

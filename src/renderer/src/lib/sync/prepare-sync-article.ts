@@ -267,6 +267,59 @@ export async function prepareSyncArticle(
   }
 }
 
+export interface PrepareRawHtmlSyncOptions {
+  html: string
+  title?: string
+  fileName?: string
+  docPath?: string | null
+  cover?: string
+  tags?: string[]
+  draftOnly?: boolean
+  /** Defaults to `['weixin']` */
+  platformIds?: string[]
+  signal?: AbortSignal
+}
+
+/**
+ * Build a WeChat-oriented payload from pre-authored HTML (e.g. AI 公众号 HTML).
+ * Skips TipTap rich-block normalization and multi-platform preprocess rewrites.
+ */
+export async function prepareRawHtmlSyncArticle(
+  options: PrepareRawHtmlSyncOptions,
+): Promise<SyncArticlePayload> {
+  assertNotAborted(options.signal)
+  let html = options.html.trim()
+  if (!html) {
+    throw new Error('EMPTY_HTML')
+  }
+
+  if (options.docPath) {
+    html = await resolveRelativeAssets(html, options.docPath, options.signal)
+  }
+  html = await resolveLocalAssets(html, options.signal)
+  assertNotAborted(options.signal)
+
+  const title = (options.title?.trim() || extractTitle(html, options.fileName)).trim() || 'untitled'
+  const cover = options.cover || (await resolveCover(extractFirstImage(html), options.docPath))
+  const markdown = htmlToMarkdownNative(html)
+  const platformIds = options.platformIds?.length ? options.platformIds : ['weixin']
+
+  return {
+    title,
+    markdown,
+    html,
+    rawHtml: html,
+    contentMode: 'raw-html',
+    cover,
+    tags: options.tags,
+    platformContents: Object.fromEntries(
+      platformIds.map((id) => [id, { html, markdown }]),
+    ),
+    platformIds,
+    draftOnly: options.draftOnly ?? true,
+  }
+}
+
 async function resolveCover(
   src: string | undefined,
   docPath?: string | null,

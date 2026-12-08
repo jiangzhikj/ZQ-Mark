@@ -214,13 +214,28 @@ export class WeixinAdapter extends CodeAdapter {
         throw new Error('请先登录微信公众号')
       }
 
-      // 微信到微信：使用原始 HTML，跳过所有处理
-      let content = (article.source?.platform === 'weixin' && (article as any).rawHtml)
-        ? (article as any).rawHtml
+      const isWeixinRepost = article.source?.platform === 'weixin'
+      const useRawHtml = article.contentMode === 'raw-html' || isWeixinRepost
+
+      let content = useRawHtml
+        ? (article.rawHtml || article.html || '')
         : (article.html || '')
 
-      if (article.source?.platform === 'weixin') {
+      if (isWeixinRepost && article.contentMode !== 'raw-html') {
+        // 微信到微信：使用原始 HTML，跳过所有处理
         logger.info('Source is WeChat, using raw HTML, skipping content processing')
+      } else if (article.contentMode === 'raw-html') {
+        // AI / 外部 raw HTML：保留结构与内联样式，仍处理外链与图片上传
+        logger.info('Using raw HTML mode for WeChat publish')
+        content = this.stripExternalLinks(content)
+        content = await this.processImages(
+          content,
+          (src) => this.uploadImageByUrl(src),
+          {
+            skipPatterns: ['mmbiz.qpic.cn', 'mmbiz.qlogo.cn'],
+            onProgress: options?.onImageProgress,
+          }
+        )
       } else {
         content = this.processLatex(content)
         content = this.stripExternalLinks(content)

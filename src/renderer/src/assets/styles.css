@@ -176,6 +176,21 @@ html.zq-wisemapping-dialog-fullscreen-open .sidebar-header {
   -webkit-app-region: no-drag !important;
 }
 
+/**
+ * AI 侧栏拖拽改宽：iframe 与标题栏 `-webkit-app-region: drag` 会吞掉 mousemove。
+ */
+html.is-ai-panel-resizing,
+html.is-ai-panel-resizing * {
+  cursor: col-resize !important;
+  -webkit-app-region: no-drag !important;
+  user-select: none !important;
+}
+
+html.is-ai-panel-resizing iframe,
+html.is-ai-panel-resizing webview {
+  pointer-events: none !important;
+}
+
 body {
   font-family:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',

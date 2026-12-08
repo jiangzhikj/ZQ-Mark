@@ -25,12 +25,24 @@ import { ZqScrollbar } from '@/components/ui';
 import ColorPicker from './ColorPicker.vue';
 import EmojiPicker from './EmojiPicker.vue';
 import LinkEditor from './LinkEditor.vue';
+import AiActionMenu from '@/components/ai/AiActionMenu.vue';
+import type { AiActionId } from '../../../../shared/ai/types';
 
 interface Props {
   editor: Editor;
 }
 
 const props = defineProps<Props>();
+
+const emit = defineEmits<{
+  aiAction: [
+    actionId: AiActionId,
+    selectedText: string,
+    options?: { polishStyle?: import('../../../../shared/ai/types').AiPolishStyleId },
+  ];
+  deepRewrite: [selectedText: string];
+  needAiSetup: [];
+}>();
 
 const showTurnIntoMenu = ref(false);
 const showFontSizeMenu = ref(false);
@@ -296,6 +308,18 @@ function openLinkEditor() {
           <EmojiPicker :editor="editor" @close="showEmojiPicker = false" />
         </div>
       </div>
+    </div>
+
+    <div class="zq-bubble-toolbar__divider" />
+
+    <!-- AI -->
+    <div class="zq-bubble-toolbar__group">
+      <AiActionMenu
+        :editor="editor"
+        @action="(id, text, opts) => emit('aiAction', id, text, opts)"
+        @deep-rewrite="(text) => emit('deepRewrite', text)"
+        @need-setup="emit('needAiSetup')"
+      />
     </div>
 
     <div class="zq-bubble-toolbar__divider" />

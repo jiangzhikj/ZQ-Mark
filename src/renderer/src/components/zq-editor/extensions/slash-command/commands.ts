@@ -8,6 +8,7 @@ import { $t } from '../../utils/i18n';
 import { isSlashDrawioAvailable } from './slash-drawio-state';
 import { isSlashExcalidrawAvailable } from './slash-excalidraw-state';
 import { isSlashWisemappingAvailable } from './slash-wisemapping-state';
+import { isSlashAiAvailable } from './slash-ai-state';
 import LinkEditor from '../../menus/LinkEditor.vue';
 import TableSizePicker from '../../menus/TableSizePicker.vue';
 import ColumnCountPicker from '../../menus/ColumnCountPicker.vue';
@@ -426,6 +427,26 @@ export function getSlashCommands(): SlashCommandItem[] {
         command: ({ editor, range }) => {
           if (!isSlashWisemappingAvailable()) return;
           editor.chain().focus().deleteRange(range).setWisemappingBlock().run();
+        },
+      } satisfies SlashCommandItem;
+    })(),
+    (() => {
+      const aiOk = isSlashAiAvailable();
+      return {
+        title: $t('zq-editor.slash.aiAssistant'),
+        description: aiOk
+          ? $t('zq-editor.slash.aiAssistantDesc')
+          : $t('zq-editor.slash.aiRequiresSettings'),
+        icon: 'Sparkles',
+        category: $t('zq-editor.slash.category.advanced'),
+        aliases: ['ai', 'assistant', 'gpt', 'chat'],
+        disabled: !aiOk,
+        command: ({ editor, range }) => {
+          if (!isSlashAiAvailable()) return;
+          editor.chain().focus().deleteRange(range).run();
+          editor.view.dom.dispatchEvent(
+            new CustomEvent('zq-editor:open-ai-panel', { bubbles: true, detail: { mode: 'chat' } }),
+          );
         },
       } satisfies SlashCommandItem;
     })(),

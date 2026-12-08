@@ -9,6 +9,7 @@ import {
   getSyncStandaloneSession,
   getSyncWindowForParent,
 } from './sync-window'
+import { getWeixinHtmlSession } from '../ai/weixin-html-window'
 import { assetUrlToLocalPath, ASSET_PROTOCOL } from '../asset-protocol'
 import type { SyncArticlePayload } from '../../shared/sync/types'
 
@@ -62,6 +63,8 @@ export function registerSyncIPC(): void {
   ipcMain.handle('sync:openWindow', (event) => {
     const parent = getSenderWindow(event)
     if (!parent) return false
+    // WeChat HTML child must open sync via ai:weixinHtml:openSyncWindow (editor as parent)
+    if (getWeixinHtmlSession(parent.id) || getSyncStandaloneSession(parent.id)) return false
     openSyncWindow(parent)
     return true
   })

@@ -26,6 +26,12 @@ import type {
   SyncPlatformInfo,
   SyncResult,
 } from '../shared/sync/types'
+import type {
+  AiChatMessage,
+  AiChatRequest,
+  AiConnectionTestResult,
+  AiStreamChunk,
+} from '../shared/ai/types'
 
 /** Minimal preprocess config shape for IPC (mirrors vendor PreprocessConfig) */
 export type SyncPreprocessConfig = Record<string, unknown>
@@ -69,6 +75,24 @@ export interface AppSettings {
   mdAssetFolder: 'assets' | 'docNamed' | 'same' | 'custom'
   mdAssetCustomFolder: string
   mdAssetFileName: 'original' | 'uuid'
+  aiEnabled: boolean
+  aiProviders: import('../shared/ai/types').AiProviderProfile[]
+  aiProvider: 'openai-compat' | 'ollama'
+  aiProviderPreset: string
+  aiBaseUrl: string
+  aiModel: string
+  aiManagedModels: import('../shared/ai/types').AiManagedModel[]
+  aiDefaultModelId: string
+  aiTemperature: number
+  aiMaxTokens: number
+  aiIncludeDocContext: boolean
+  aiDocContextMaxChars: number
+  aiSendSelectionByDefault: boolean
+  aiCoWriteEnabled: boolean
+  aiCoWriteDelayMs: number
+  aiCoWriteMaxContextChars: number
+  aiFullDocMaxChars: number
+  aiDoubleCtrlShortcut: boolean
 }
 
 export interface ElectronAPI {
@@ -309,6 +333,48 @@ export interface ElectronAPI {
     onSyncProgress: (callback: (progress: SyncDetailProgress) => void) => () => void
   }
 
+  /** AI writing assistant */
+  ai: {
+    setApiKey: (key: string) => Promise<void>
+    clearApiKey: () => Promise<void>
+    hasApiKey: () => Promise<boolean>
+    setProviderApiKey: (providerId: string, key: string) => Promise<void>
+    clearProviderApiKey: (providerId: string) => Promise<void>
+    hasProviderApiKey: (providerId: string) => Promise<boolean>
+    testConnection: (req: AiChatRequest) => Promise<AiConnectionTestResult>
+    listModels: (req: AiChatRequest) => Promise<string[]>
+    chat: (messages: AiChatMessage[], req: AiChatRequest) => Promise<string>
+    chatStream: (
+      messages: AiChatMessage[],
+      req: AiChatRequest,
+      onChunk: (chunk: AiStreamChunk) => void,
+      onStart?: (requestId: string) => void,
+    ) => Promise<{ requestId: string }>
+    cancelStream: (requestId: string) => Promise<boolean>
+    cancelAll: () => void
+    weixinHtml: {
+      openWindow: () => Promise<boolean>
+      requestContext: (parentWindowId: number) => Promise<{
+        markdown: string
+        fileName: string
+        docPath: string | null
+      } | null>
+      replyContext: (
+        replyChannel: string,
+        payload: {
+          markdown: string
+          fileName: string
+          docPath: string | null
+        } | null,
+      ) => void
+      onCollectContext: (callback: (replyChannel: string) => void) => () => void
+      isParentAlive: (parentWindowId: number) => Promise<boolean>
+      openAiSettings: () => Promise<boolean>
+      openSyncWindow: () => Promise<boolean>
+      closeWindow: () => Promise<boolean>
+    }
+  }
+
   // Platform & window controls
   getPlatform: () => Promise<string>
   windowMinimize: () => void
@@ -317,6 +383,10 @@ export interface ElectronAPI {
   windowIsMaximized: () => Promise<boolean>
   popupMenu: () => void
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
+  /** 公众号 HTML 独立窗口开/关（父窗口用于按钮高亮） */
+  onWeixinHtmlWindowState: (callback: (open: boolean) => void) => () => void
+  /** 独立子窗口请求父窗口打开 AI 设置 */
+  onOpenAiSettings: (callback: () => void) => () => void
 }
 
 const windowId = new URLSearchParams(window.location.search).get('windowId') || '0'
@@ -589,6 +659,105 @@ const api: ElectronAPI = {
     },
   },
 
+  ai: {
+    setApiKey: (key) => ipcRenderer.invoke('ai:setApiKey', key),
+    clearApiKey: () => ipcRenderer.invoke('ai:clearApiKey'),
+    hasApiKey: () => ipcRenderer.invoke('ai:hasApiKey'),
+    setProviderApiKey: (providerId, key) =>
+      ipcRenderer.invoke('ai:setProviderApiKey', providerId, key),
+    clearProviderApiKey: (providerId) =>
+      ipcRenderer.invoke('ai:clearProviderApiKey', providerId),
+    hasProviderApiKey: (providerId) =>
+      ipcRenderer.invoke('ai:hasProviderApiKey', providerId),
+    testConnection: (req) => ipcRenderer.invoke('ai:testConnection', req),
+    listModels: (req) => ipcRenderer.invoke('ai:listModels', req),
+    chat: (messages, req) => ipcRenderer.invoke('ai:chat', messages, req),
+    chatStream: (messages, req, onChunk, onStart) => {
+      return new Promise<{ requestId: string }>((resolve, reject) => {
+        let requestId: string | null = null
+        let settled = false
+
+        const handler = (_event: Electron.IpcRendererEvent, chunk: AiStreamChunk) => {
+          if (!requestId) {
+            requestId = chunk.requestId
+            onStart?.(chunk.requestId)
+          } else if (chunk.requestId !== requestId) {
+            return
+          }
+          onChunk(chunk)
+          if (!chunk.done) return
+
+          if (settled) return
+          settled = true
+          ipcRenderer.removeListener('ai:streamChunk', handler)
+
+          if (chunk.error && chunk.error !== 'Cancelled') {
+            reject(new Error(chunk.error))
+            return
+          }
+          resolve({ requestId: requestId ?? chunk.requestId })
+        }
+
+        ipcRenderer.on('ai:streamChunk', handler)
+        ipcRenderer
+          .invoke('ai:chatStreamStart', messages, req)
+          .then((result: { requestId: string }) => {
+            if (!requestId) {
+              requestId = result.requestId
+              onStart?.(result.requestId)
+            }
+          })
+          .catch((err) => {
+            if (settled) return
+            settled = true
+            ipcRenderer.removeListener('ai:streamChunk', handler)
+            reject(err)
+          })
+      })
+    },
+    cancelStream: (requestId) => ipcRenderer.invoke('ai:chatStreamCancel', requestId),
+    cancelAll: () => ipcRenderer.send('ai:cancelAll'),
+    weixinHtml: {
+      openWindow: () => ipcRenderer.invoke('ai:weixinHtml:openWindow') as Promise<boolean>,
+      requestContext: (parentWindowId: number) =>
+        ipcRenderer.invoke('ai:weixinHtml:requestContext', parentWindowId) as Promise<{
+          markdown: string
+          fileName: string
+          docPath: string | null
+        } | null>,
+      replyContext: (replyChannel, payload) => {
+        // Defense in depth: only allow the ephemeral reply channels main created
+        if (
+          typeof replyChannel !== 'string' ||
+          !replyChannel.startsWith('ai:weixinHtml:context-reply-')
+        ) {
+          return
+        }
+        ipcRenderer.send(replyChannel, payload)
+      },
+      onCollectContext: (callback) => {
+        const handler = (_event: Electron.IpcRendererEvent, replyChannel: string) => {
+          if (
+            typeof replyChannel !== 'string' ||
+            !replyChannel.startsWith('ai:weixinHtml:context-reply-')
+          ) {
+            return
+          }
+          callback(replyChannel)
+        }
+        ipcRenderer.on('ai:weixinHtml:collectContext', handler)
+        return () => ipcRenderer.removeListener('ai:weixinHtml:collectContext', handler)
+      },
+      isParentAlive: (parentWindowId: number) =>
+        ipcRenderer.invoke('ai:weixinHtml:isParentAlive', parentWindowId) as Promise<boolean>,
+      openAiSettings: () =>
+        ipcRenderer.invoke('ai:weixinHtml:openAiSettings') as Promise<boolean>,
+      openSyncWindow: () =>
+        ipcRenderer.invoke('ai:weixinHtml:openSyncWindow') as Promise<boolean>,
+      closeWindow: () => ipcRenderer.invoke('ai:weixinHtml:closeWindow') as Promise<boolean>,
+    },
+  },
+
   // Platform & window controls
   getPlatform: () => ipcRenderer.invoke('get-platform'),
   windowMinimize: () => ipcRenderer.send('window:minimize'),
@@ -600,7 +769,17 @@ const api: ElectronAPI = {
     const handler = (_event: Electron.IpcRendererEvent, isMaximized: boolean) => callback(isMaximized)
     ipcRenderer.on('window:maximize-change', handler)
     return () => ipcRenderer.removeListener('window:maximize-change', handler)
-  }
+  },
+  onWeixinHtmlWindowState: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, open: boolean) => callback(open)
+    ipcRenderer.on('ai:weixinHtml:windowState', handler)
+    return () => ipcRenderer.removeListener('ai:weixinHtml:windowState', handler)
+  },
+  onOpenAiSettings: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on('ai:openAiSettings', handler)
+    return () => ipcRenderer.removeListener('ai:openAiSettings', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('electron', api)

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineProps<{
+import { nextTick, ref, watch } from 'vue'
+
+const props = defineProps<{
   visible: boolean
   title?: string
   width?: string
@@ -8,6 +10,18 @@ defineProps<{
 const emit = defineEmits<{
   close: []
 }>()
+
+const overlayRef = ref<HTMLElement | null>(null)
+
+watch(
+  () => props.visible,
+  async (visible) => {
+    if (!visible) return
+    await nextTick()
+    // Focus overlay so Escape is received (best-practice for modal dialogs)
+    overlayRef.value?.focus({ preventScroll: true })
+  },
+)
 
 function onOverlayClick(e: MouseEvent) {
   if ((e.target as HTMLElement).classList.contains('zq-dialog-overlay')) {
@@ -25,7 +39,9 @@ function onKeydown(e: KeyboardEvent) {
     <Transition name="zq-dialog">
       <div
         v-if="visible"
+        ref="overlayRef"
         class="zq-dialog-overlay"
+        tabindex="-1"
         @mousedown="onOverlayClick"
         @keydown="onKeydown"
       >
@@ -57,6 +73,7 @@ function onKeydown(e: KeyboardEvent) {
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(2px);
+  outline: none;
 }
 
 .zq-dialog {

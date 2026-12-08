@@ -652,6 +652,24 @@
   border-radius: 2px;
 }
 
+/* AI inline preview selection highlight */
+.zq-ai-preview-highlight {
+  background: color-mix(in srgb, var(--el-color-primary) 16%, transparent);
+  border-radius: 2px;
+}
+
+.zq-ai-revision-pending {
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  border-radius: 2px;
+}
+
+.zq-ai-cowrite-ghost {
+  color: var(--text-secondary);
+  opacity: 0.55;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
 [data-theme='dark'] .zq-search-result {
   background-color: rgba(250, 173, 20, 0.25);
 }

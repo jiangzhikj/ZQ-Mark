@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { prepareSyncArticle } from '@/lib/sync/prepare-sync-article'
+import { prepareRawHtmlSyncArticle, prepareSyncArticle } from '@/lib/sync/prepare-sync-article'
 import type { SyncEditorPayload } from '../../../shared/sync/editor-payload'
 import type {
   AuthResult,
@@ -415,6 +415,83 @@ export function useSync() {
     return runSync(failed)
   }
 
+  /**
+   * Sync AI / author HTML directly to WeChat (bypasses editor.getHTML()).
+   */
+  async function runSyncWithRawHtml(options: {
+    html: string
+    title?: string
+    fileName?: string
+    docPath?: string | null
+    platformIds?: string[]
+  }): Promise<SyncResult[]> {
+    if (!window.electron?.sync) {
+      throw new Error('EDITOR_NOT_READY')
+    }
+
+    await detectDesktopSync()
+    if (!isDesktopSyncAvailable.value) {
+      throw new Error('DESKTOP_ONLY')
+    }
+    if (syncing.value) {
+      throw new Error('SYNC_BUSY')
+    }
+
+    const platformIds = options.platformIds?.length ? options.platformIds : ['weixin']
+    await refreshPlatforms(true)
+
+    const runnable = platformIds.filter((id) => {
+      const p = platforms.value.find((x) => x.id === id)
+      return p && !p.comingSoon && p.isAuthenticated
+    })
+    if (runnable.length === 0) {
+      const anySelected = platformIds.some((id) => {
+        const p = platforms.value.find((x) => x.id === id)
+        return p && !p.comingSoon
+      })
+      throw new Error(anySelected ? 'NO_AUTH_PLATFORMS' : 'NO_PLATFORMS')
+    }
+
+    syncing.value = true
+    startSyncingWatcher()
+    progressMap.value = {}
+    lastResults.value = []
+    prepAbortController = new AbortController()
+    const prepSignal = prepAbortController.signal
+    ensureProgressListener()
+
+    try {
+      const payload: SyncArticlePayload = await prepareRawHtmlSyncArticle({
+        html: options.html,
+        title: options.title,
+        fileName: options.fileName,
+        docPath: options.docPath ?? null,
+        platformIds: runnable,
+        cover: coverOverride.value,
+        tags: tags.value.length ? tags.value : undefined,
+        draftOnly: true,
+        signal: prepSignal,
+      })
+
+      if (prepSignal.aborted) throw new DOMException('Aborted', 'AbortError')
+
+      const results = await window.electron.sync.syncArticle(payload)
+      lastResults.value = results
+      await loadHistory()
+      return results
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') {
+        lastResults.value = []
+        return []
+      }
+      throw e
+    } finally {
+      prepAbortController = null
+      syncing.value = false
+      stopSyncingWatcher()
+    }
+  }
+
   ensureCollectPayloadListener()
 
   return {
@@ -440,6 +517,7 @@ export function useSync() {
     areAllAuthenticatedSelected,
     loginPlatform,
     runSync,
+    runSyncWithRawHtml,
     cancelSync,
     retryFailed,
     loadHistory,

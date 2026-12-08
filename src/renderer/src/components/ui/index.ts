@@ -14,6 +14,11 @@ export type { InputDialogField, InputDialogResult } from './InputDialog.vue'
 // Button
 export { default as ZqButton } from './ZqButton.vue'
 
+// Tabs
+export { default as ZqTabs } from './ZqTabs.vue'
+export { default as ZqTab } from './ZqTab.vue'
+export type { ZqTabsContext } from './ZqTabs.vue'
+
 // Slider
 export { default as ZqSlider } from './ZqSlider.vue'
 
@@ -22,4 +27,4 @@ export { default as ContextMenu } from './ContextMenu.vue'
 export type { ContextMenuItem } from './ContextMenu.vue'
 
 // Form
-export { ZqInput, ZqFormItem, ZqDirPicker, ZqCheckbox, ZqSwitch } from './form'
+export { ZqInput, ZqSelect, ZqFormItem, ZqDirPicker, ZqCheckbox, ZqSwitch } from './form'
